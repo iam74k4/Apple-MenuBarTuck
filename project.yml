@@ -1,20 +1,20 @@
-name: Caret
+name: MenuBarTuck
 options: { bundleIdPrefix: com.iam74k4, deploymentTarget: { macOS: "26.0" } }
 settings: { base: { SWIFT_VERSION: "5", MARKETING_VERSION: "0.1", CURRENT_PROJECT_VERSION: "1" } }
 targets:
-  Caret:
+  MenuBarTuck:
     type: application
     platform: macOS
     sources: [Sources]
-    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: com.iam74k4.Caret, ENABLE_HARDENED_RUNTIME: YES } }
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: com.iam74k4.MenuBarTuck, ENABLE_HARDENED_RUNTIME: YES } }
     info:
       path: Generated/Info.plist
-      properties: { LSUIElement: true, CFBundleDisplayName: Caret, CFBundleShortVersionString: $(MARKETING_VERSION), CFBundleVersion: $(CURRENT_PROJECT_VERSION) }
-  CaretTests:
+      properties: { LSUIElement: true, CFBundleDisplayName: MenuBarTuck, CFBundleShortVersionString: $(MARKETING_VERSION), CFBundleVersion: $(CURRENT_PROJECT_VERSION) }
+  MenuBarTuckTests:
     type: bundle.unit-test
     platform: macOS
     sources: [Tests, Sources/Layout.swift]
-    settings: { base: { GENERATE_INFOPLIST_FILE: YES, PRODUCT_BUNDLE_IDENTIFIER: com.iam74k4.CaretTests } }
+    settings: { base: { GENERATE_INFOPLIST_FILE: YES, PRODUCT_BUNDLE_IDENTIFIER: com.iam74k4.MenuBarTuckTests } }
 schemes:
-  Caret: { build: { targets: { Caret: all } }, run: { config: Debug } }
-  Tests: { build: { targets: { CaretTests: [test] } }, test: { targets: [CaretTests] } }
+  MenuBarTuck: { build: { targets: { MenuBarTuck: all } }, run: { config: Debug } }
+  Tests: { build: { targets: { MenuBarTuckTests: [test] } }, test: { targets: [MenuBarTuckTests] } }

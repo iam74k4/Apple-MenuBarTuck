@@ -3,13 +3,13 @@
 set -e
 cd "${0:h}/.."
 xcodegen generate -q
-xcodebuild -project Caret.xcodeproj -scheme Caret -configuration Release -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO build -quiet
+xcodebuild -project MenuBarTuck.xcodeproj -scheme MenuBarTuck -configuration Release -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO build -quiet
 ID=$(security find-identity -v -p codesigning | awk '/Apple Development/{print $2; exit}')
-pkill -x Caret || true
+pkill -x MenuBarTuck || true
 sleep 1
-rm -rf build/Caret.app; cp -R build/dd/Build/Products/Release/Caret.app build/
-APP=/Applications/Caret.app
-codesign --force --options runtime --timestamp=none -s "${ID:--}" build/Caret.app
-codesign --verify --strict build/Caret.app
-rm -rf "$APP"; mv build/Caret.app "$APP"
+rm -rf build/MenuBarTuck.app; cp -R build/dd/Build/Products/Release/MenuBarTuck.app build/
+APP=/Applications/MenuBarTuck.app
+codesign --force --options runtime --timestamp=none -s "${ID:--}" build/MenuBarTuck.app
+codesign --verify --strict build/MenuBarTuck.app
+rm -rf "$APP"; mv build/MenuBarTuck.app "$APP"
 open "$APP"

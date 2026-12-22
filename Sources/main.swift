@@ -85,7 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         menu.addItem(withTitle: "アイコンを読み直す", action: #selector(rescanNow), keyEquivalent: "").target = self
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Caretを終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "MenuBarTuckを終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.popUp(positioning: nil, at: NSPoint(x: buttonFrame.minX, y: buttonFrame.minY - 4), in: nil)
     }
 

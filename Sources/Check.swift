@@ -1,7 +1,7 @@
 #if DEBUG
 import AppKit
 
-/// 実機での確かめ。`Caret --check` で、しまう・箱・押す・出し入れを順に試して終わる。
+/// 実機での確かめ。`MenuBarTuck --check` で、しまう・箱・押す・出し入れを順に試して終わる。
 @MainActor
 enum Check {
     static func run(_ shelf: Shelf, open: () -> Void, close: () -> Void, panel: NSPanel, cover: NSPanel) async {
