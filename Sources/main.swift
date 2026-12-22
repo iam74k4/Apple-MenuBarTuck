@@ -18,7 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.contentView = NSHostingView(rootView: BoxView(shelf: shelf,
             press: { [weak self] e in self?.close(); Task { await self?.shelf.press(e) } },
             takeOut: { [weak self] e in self?.close(); Task { await self?.shelf.takeOut(e) } },
-            grant: { [weak self] in self?.askPermissions() }))
+            grant: { [weak self] in self?.askPermissions() },
+            grantIcons: { [weak self] in self?.askScreenCapture() }))
         cover = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         cover.isOpaque = false; cover.backgroundColor = .clear; cover.hasShadow = false
         cover.level = .popUpMenu
@@ -87,6 +88,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         menu.addItem(withTitle: "MenuBarTuckを終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.popUp(positioning: nil, at: NSPoint(x: buttonFrame.minX, y: buttonFrame.minY - 4), in: nil)
+    }
+
+    /// 一度断ると macOS は確認を出さないので、設定の画面も開く。許可は、開き直したあとに効く。
+    private func askScreenCapture() {
+        close()
+        CGRequestScreenCaptureAccess()
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") { NSWorkspace.shared.open(url) }
     }
 
     private func askPermissions() {

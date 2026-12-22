@@ -5,6 +5,7 @@ struct BoxView: View {
     let press: (Shelf.Entry) -> Void
     let takeOut: (Shelf.Entry) -> Void
     let grant: () -> Void
+    let grantIcons: () -> Void
 
     var body: some View {
         content
@@ -25,11 +26,19 @@ struct BoxView: View {
         } else if shelf.entries.isEmpty {
             Text("しまったアイコンはありません。\n⌘を押しながら、隠したいアイコンを「⌄」の左へ動かします。").font(.callout).foregroundStyle(.secondary).padding(8)
         } else {
+            VStack(spacing: 8) {
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(38), spacing: 3), count: Layout.columns(for: shelf.entries.count)), spacing: 3) {
                 ForEach(shelf.entries) { entry in
                     Cell(entry: entry, press: { press(entry) }, takeOut: { takeOut(entry) })
                 }
             }
+            if !shelf.canSeeIcons {
+                Divider()
+                Text("メニューバーと同じ絵で出すには、「画面収録」の許可が必要です。今はアプリのロゴで代用しています。")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Button("許可する…", action: grantIcons).controlSize(.small)
+            }
+            }.frame(width: shelf.canSeeIcons ? nil : 176)
         }
     }
 }
@@ -43,10 +52,9 @@ private struct Cell: View {
 
     var body: some View {
         Group {
-            if let g = entry.glyph { Image(nsImage: g).resizable().scaledToFit() } else { Image(systemName: "app.dashed") }
+            if let g = entry.glyph, g.isTemplate { Image(nsImage: g) } else if let g = entry.glyph { Image(nsImage: g).resizable().scaledToFit().frame(width: 22, height: 22) } else { Image(systemName: "app.dashed") }
         }
         .foregroundStyle(.primary)
-        .frame(width: 22, height: 22)
         .frame(width: 38, height: 38)
         .background(.primary.opacity(hover ? 0.12 : 0), in: .rect(cornerRadius: 12))
         .contentShape(.rect)
