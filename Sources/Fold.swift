@@ -8,7 +8,7 @@ final class Fold: NSObject {
 
     private let item: NSStatusItem
     private var state = State.open
-    private var edge: CGFloat = 0            // 区切りの右端
+    private var edge: CGFloat = 0            // しまい終えたときの、区切りの右端
     private var popupsAtOpen: Set<Int> = []
     private var monitor: Any?
     private var timer: Timer?
@@ -42,10 +42,16 @@ final class Fold: NSObject {
     func close() {
         guard state == .open else { return }
         state = .closing
-        edge = frame.maxX
+        let openEdge = frame.maxX
         item.button?.image = nil
-        item.length = Layout.hidingLength(edge: edge, leftLimit: leftLimit)
-        after(0.4) { if self.state == .closing { self.state = .closed; self.check() } }
+        item.length = Layout.hidingLength(edge: openEdge, leftLimit: leftLimit)
+        after(0.4) {
+            guard self.state == .closing else { return }
+            self.state = .closed
+            // しまうと右端も少しずれる。幅は計算し直さず、ここからの変化だけを見る
+            self.edge = min(self.frame.maxX, openEdge)
+            self.check()
+        }
     }
 
     func open() {
@@ -70,9 +76,10 @@ final class Fold: NSObject {
         moved()
         guard state == .closed else { return }
         if Layout.isIgnored(maxX: frame.maxX, edge: edge, length: item.length) { return refit() }
-        if abs(frame.maxX - edge) > 1 {
+        let change = frame.maxX - edge
+        if abs(change) > 1 {
             edge = frame.maxX
-            item.length = Layout.hidingLength(edge: edge, leftLimit: leftLimit)
+            item.length = max(Layout.markLength, item.length + change)
         }
     }
 
