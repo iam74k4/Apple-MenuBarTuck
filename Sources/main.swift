@@ -6,6 +6,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var shelf: Shelf!
     private var panel: NSPanel!
     private var outside: Any?
+    private var cover: NSPanel!      // 「«」の上に重ねる、見えないボタン
+    private var timer: Timer?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         shelf = Shelf()
@@ -17,6 +19,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             press: { [weak self] e in self?.close(); Task { await self?.shelf.press(e) } },
             takeOut: { [weak self] e in self?.close(); Task { await self?.shelf.takeOut(e) } },
             grant: { [weak self] in self?.askPermissions() }))
+        cover = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        cover.isOpaque = false; cover.backgroundColor = .clear; cover.hasShadow = false
+        cover.level = .popUpMenu
+        cover.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
+        cover.contentView = CoverView { [weak self] right in right ? self?.showMenu() : self?.toggle() }
+        shelf.onButtonMoved = { [weak self] in self?.placeCover($0) }
+        timer = .scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.shelf.track() } }
         shelf.chevron.button?.target = self
         shelf.chevron.button?.action = #selector(clicked)
         shelf.chevron.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -28,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try? await Task.sleep(for: .seconds(1))
             await shelf.rescan()
             #if DEBUG
-            if CommandLine.arguments.contains("--check") { await Check.run(shelf, open: open, close: close, panel: panel) }
+            if CommandLine.arguments.contains("--check") { await Check.run(shelf, open: open, close: close, panel: panel, cover: cover) }
             #endif
         }
     }
@@ -40,14 +49,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func rescanNow() { if panel.isVisible { appsChanged() } else { Task { await shelf.rescan() } } }
 
     @objc private func clicked() {
-        if NSApp.currentEvent?.type == .rightMouseUp { showMenu() } else if panel.isVisible { close() } else { open() }
+        if NSApp.currentEvent?.type == .rightMouseUp { showMenu() } else { toggle() }
     }
+    private func toggle() { if panel.isVisible { close() } else { open() } }
+
+    private func placeCover(_ mark: CGRect?) {
+        guard let mark, let top = NSScreen.screens.first?.frame.maxY else { return cover.orderOut(nil) }
+        let frame = CGRect(x: mark.minX - 9, y: top - mark.maxY - 1, width: mark.width + 18, height: mark.height + 2)
+        if cover.frame != frame { cover.setFrame(frame, display: true) }
+        if !cover.isVisible { cover.orderFrontRegardless() }
+    }
+
+    /// 今のボタンの場所（左下が原点）
+    private var buttonFrame: CGRect { cover.isVisible ? cover.frame : shelf.chevron.button?.window?.frame ?? .zero }
 
     private func open() {
         shelf.refreshPermissions()
-        guard let screen = shelf.chevron.button?.window?.screen, let view = panel.contentView else { return }
-        let size = view.fittingSize, c = shelf.chevronFrame
-        let x = Layout.panelX(chevronMidX: c.midX, width: size.width, screen: (screen.frame.minX - 16)...(screen.frame.maxX + 16))
+        let c = buttonFrame
+        guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(c) }), let view = panel.contentView else { return }
+        let size = view.fittingSize
+        let x = Layout.panelX(buttonMidX: c.midX, width: size.width, screen: (screen.frame.minX - 16)...(screen.frame.maxX + 16))
         panel.setFrame(CGRect(x: x, y: c.minY - size.height + 18, width: size.width, height: size.height), display: true)
         panel.orderFrontRegardless()
         shelf.setOpen(true)
@@ -65,7 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "アイコンを読み直す", action: #selector(rescanNow), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Caretを終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        if let button = shelf.chevron.button { menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 6), in: button) }
+        menu.popUp(positioning: nil, at: NSPoint(x: buttonFrame.minX, y: buttonFrame.minY - 4), in: nil)
     }
 
     private func askPermissions() {
@@ -74,6 +95,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         CGRequestScreenCaptureAccess()
         Task { while !AXIsProcessTrusted() { try? await Task.sleep(for: .seconds(2)) }; await shelf.rescan() }
     }
+}
+
+/// 「«」の上でクリックを受け取り、macOS が横に広げる代わりに箱を出す。
+final class CoverView: NSView {
+    let clicked: (Bool) -> Void
+    init(clicked: @escaping (Bool) -> Void) { self.clicked = clicked; super.init(frame: .zero)
+        setAccessibilityElement(true); setAccessibilityRole(.button); setAccessibilityLabel("しまったアイコンを表示") }
+    required init?(coder: NSCoder) { fatalError() }
+    // 完全に透明だとクリックが後ろへ抜けるので、目に見えない濃さで塗る
+    override func draw(_ dirtyRect: NSRect) { NSColor.black.withAlphaComponent(0.01).setFill(); bounds.fill() }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { clicked(false) }
+    override func rightMouseDown(with event: NSEvent) { clicked(true) }
+    override func accessibilityPerformPress() -> Bool { clicked(false); return true }
 }
 
 let app = NSApplication.shared

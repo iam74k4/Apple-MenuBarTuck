@@ -23,7 +23,7 @@ struct BoxView: View {
                 Button("許可の画面を開く", action: grant).buttonStyle(.glassProminent)
             }.padding(8)
         } else if shelf.entries.isEmpty {
-            Text("しまったアイコンはありません。\n⌘を押しながら、アイコンを矢印の左へ動かします。").font(.callout).foregroundStyle(.secondary).padding(8)
+            Text("しまったアイコンはありません。\n⌘を押しながら、隠したいアイコンを「⌄」の左へ動かします。").font(.callout).foregroundStyle(.secondary).padding(8)
         } else {
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(38), spacing: 3), count: Layout.columns(for: shelf.entries.count)), spacing: 3) {
                 ForEach(shelf.entries) { entry in

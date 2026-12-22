@@ -50,6 +50,17 @@ enum MenuBar {
         return CGRect(origin: origin, size: size)
     }
 
+    /// macOS 標準の「«」の場所（左上が原点）。畳まれたものがないときは nil。
+    static func overflowFrame() -> CGRect? {
+        guard let agent = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.MenuBarAgent").first else { return nil }
+        let root = AXUIElementCreateApplication(agent.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.25)
+        guard let bar = copy(root, "AXExtrasMenuBar"), CFGetTypeID(bar) == AXUIElementGetTypeID(),
+              let children = copy(bar as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement],
+              let mark = children.first(where: { copy($0, kAXIdentifierAttribute) as? String == "menu-bar-overflow-indicator" }) else { return nil }
+        return frame(of: mark)
+    }
+
     // MARK: 押す・動かす
 
     /// AXPress が効かないアプリがあるので、本物のクリックを送り、ポインタは元の場所へ戻す。
