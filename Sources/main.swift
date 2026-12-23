@@ -189,7 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func press(_ entry: Shelf.Entry, right: Bool) {
         guard shelf.pressing == nil else { return }
         let right = right || NSEvent.modifierFlags.contains(.control)
-        buttonView?.open = false   // 押したアイコンが出てくる間、「«」は横へ動く
+        buttonView?.vanish()   // 押したアイコンが出てくる間、「«」は横へ動く
         Task { await shelf.press(entry, right: right) { close() } }
     }
     private func pressSelected(right: Bool) {
@@ -328,7 +328,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self, self.inBar(p), !self.buttonFrame.insetBy(dx: 0, dy: -8).contains(p) else { return nil }
             return self.slot(p.x, in: bar)
         }, over: { [weak self] _ in if self?.drag.running == false { self?.selection.dragging = nil } },
-           drop: { [weak self] spot in self?.close(); Task { await self?.move(entry, to: spot) } })
+           drop: { [weak self] spot in self?.buttonView?.vanish(); self?.close(); Task { await self?.move(entry, to: spot) } })
     }
 
     private func inBar(_ p: NSPoint) -> Bool {

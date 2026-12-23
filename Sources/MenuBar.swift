@@ -238,6 +238,7 @@ enum MenuBar {
 struct Ink {
     private let width: Int, height: Int, scale: CGFloat
     private var depth: [Double]
+    private var floor = 0.06   // これより薄いものは、背景とみなす
 
     init?(_ image: CGImage, scale: CGFloat) {
         let w = image.width, h = image.height
@@ -254,10 +255,21 @@ struct Ink {
             for x in 0..<w { depth[y * w + x] = abs(light(x, y) - (left + (right - left) * Double(x) / Double(w - 1))) }
         }
         (width, height, self.scale) = (w, h, scale)
+        // 上下の端は、いつもは何も描かれていない。そこに模様があるのは、macOS がアイコンの後ろに壁紙をそのまま出しているとき。
+        // 端にある色はどれも背景とみなして、そのどれとも違うところだけを残す
+        let edge = [0, 1, h - 2, h - 1].flatMap { y in (0..<w).map { y * w + $0 } }
+        guard edge.reduce(0, { $0 + depth[$1] }) / Double(edge.count) > 0.05 else { return }
+        func color(_ i: Int) -> SIMD3<Float> { SIMD3(Float(px[i * 4]), Float(px[i * 4 + 1]), Float(px[i * 4 + 2])) / 255 }
+        let ground = edge.map(color)
+        for i in depth.indices {
+            let c = color(i)
+            depth[i] = Double(ground.reduce(Float(3)) { let d = $1 - c; return min($0, (d * d).sum()) }.squareRoot())
+        }
+        floor = 0.5
     }
 
     func common(with other: Ink) -> Ink {
-        guard other.width == width, other.height == height else { return self }
+        guard other.width == width, other.height == height, floor == other.floor else { return floor <= other.floor ? self : other }
         var result = self
         for i in depth.indices { result.depth[i] = min(depth[i], other.depth[i]) }
         return result
@@ -270,13 +282,13 @@ struct Ink {
         // 箱の1マスより幅広のものは、余白を切る。「絵＋数字」なら、左の絵だけにする（数字は変わるので、写しても古くなる）
         var range = 0..<width
         if CGFloat(width) / scale > Layout.cell {
-            range = Layout.firstPart(ink: columns.map { $0 > strongest * 0.24 }, minWidth: Int(10 * scale), gap: Int(2 * scale)) ?? range
+            range = Layout.firstPart(ink: columns.map { $0 > strongest * max(0.24, floor) }, minWidth: Int(10 * scale), gap: Int(2 * scale)) ?? range
         }
         let peak = columns[range].max() ?? strongest   // 残した部分の中で、いちばん濃いところを基準にする
         var px = [UInt8](repeating: 0, count: range.count * height * 4)
         for y in 0..<height {
             for x in range {
-                px[(y * range.count + x - range.lowerBound) * 4 + 3] = UInt8(max(0, min(1, (depth[y * width + x] / peak - 0.06) / 0.9)) * 255)
+                px[(y * range.count + x - range.lowerBound) * 4 + 3] = UInt8(max(0, min(1, (depth[y * width + x] / peak - floor) / (0.96 - floor))) * 255)
             }
         }
         guard let image = Self.context(&px, range.count, height)?.makeImage() else { return nil }
