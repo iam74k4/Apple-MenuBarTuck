@@ -27,6 +27,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         cover.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
         cover.contentView = CoverView { [weak self] right in right ? self?.showMenu() : self?.toggle() }
         shelf.onButtonMoved = { [weak self] in self?.placeCover($0) }
+        shelf.menuPoint = { [weak self] in
+            let button = self?.buttonFrame ?? .zero
+            return NSPoint(x: button.minX + 5, y: button.minY - 4)
+        }
         shelf.onOpenChanged = { [weak self] in (self?.cover.contentView as? CoverView)?.open = $0 }
         timer = .scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.shelf.track() } }
         shelf.chevron.button?.target = self

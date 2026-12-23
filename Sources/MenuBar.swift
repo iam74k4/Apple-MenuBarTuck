@@ -37,7 +37,19 @@ enum MenuBar {
         }
     }
 
-    private static func copy(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
+    static func children(_ element: AXUIElement) -> [AXUIElement] { copy(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] }
+
+    /// アイコンそのもの。畳まれると使えなくなるので、広げている間だけ使う。
+    static func element(id: String, pid: pid_t) -> AXUIElement? {
+        let root = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(root, 0.25)
+        guard let index = id.split(separator: "#").last.flatMap({ Int($0) }),
+              let bar = copy(root, "AXExtrasMenuBar"), CFGetTypeID(bar) == AXUIElementGetTypeID() else { return nil }
+        let icons = children(bar as! AXUIElement)
+        return icons.indices.contains(index) ? icons[index] : nil
+    }
+
+    static func copy(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
         var value: CFTypeRef?
         return AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success ? value : nil
     }
@@ -75,13 +87,13 @@ enum MenuBar {
     /// ⌘を押しながらのドラッグ。macOS でアイコンを並べ替える、ふつうの操作と同じもの。
     static func commandDrag(from: CGPoint, to: CGPoint) {
         let back = CGEvent(source: nil)?.location
-        post(.leftMouseDown, from, .maskCommand); usleep(60_000)
-        for step in 1...12 {
-            let t = CGFloat(step) / 12
+        post(.leftMouseDown, from, .maskCommand); usleep(120_000)
+        for step in 1...20 {
+            let t = CGFloat(step) / 20
             post(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * t, y: from.y), .maskCommand)
             usleep(16_000)
         }
-        usleep(80_000); post(.leftMouseUp, to, .maskCommand)
+        usleep(250_000); post(.leftMouseUp, to, .maskCommand)   // 並びが動き終わるのを待ってから離す
         if let back { CGWarpMouseCursorPosition(back) }
     }
 

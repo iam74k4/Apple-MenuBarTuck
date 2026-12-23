@@ -27,4 +27,8 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(Layout.firstPart(ink: ink(".#..####...##"), minWidth: 4, gap: 2), 1..<8)
         XCTAssertNil(Layout.firstPart(ink: ink("....."), minWidth: 4, gap: 2))
     }
+
+    func testOrderedKeepsSavedOrder() {
+        XCTAssertEqual(Layout.ordered(["d", "c", "a"], like: ["a", "b", "c"]), ["a", "c", "d"])
+    }
 }

@@ -16,6 +16,11 @@ enum Layout {
         min(max(buttonMidX - width / 2, screen.lowerBound + 8), screen.upperBound - width - 8)
     }
 
+    /// 覚えている順に並べる。初めてのものは後ろに足す。
+    static func ordered(_ ids: [String], like saved: [String]) -> [String] {
+        saved.filter(ids.contains) + ids.filter { !saved.contains($0) }
+    }
+
     static func columns(for count: Int) -> Int { min(max(count, 1), 4) }
 
     /// 列ごとの「何か描いてあるか」から、最初のひとかたまりを探す。minWidth より細いものは、次とまとめる。

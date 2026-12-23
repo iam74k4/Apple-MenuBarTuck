@@ -21,14 +21,14 @@ final class Shelf {
         // 初めてのときだけ場所を決める。あとは⌘ドラッグで動かした場所を macOS が覚える
         let d = UserDefaults.standard
         if d.object(forKey: "NSStatusItem Preferred Position chevron") == nil {
-            let key = "NSStatusItem Preferred Position separator"
+            let key = "NSStatusItem Preferred Position divider"
             if d.object(forKey: key) == nil { d.set(378.0, forKey: key) }
             d.set(d.double(forKey: key) - 1, forKey: "NSStatusItem Preferred Position chevron")
         }
         chevron = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         chevron.autosaveName = "chevron"
         separator = NSStatusBar.system.statusItem(withLength: 8)
-        separator.autosaveName = "separator"
+        separator.autosaveName = "divider"
         chevron.isVisible = true
         setOpen(false)
         chevron.button?.setAccessibilityLabel("しまったアイコンを表示")
@@ -56,7 +56,14 @@ final class Shelf {
         let needsOwn = overflow == nil
         if chevron.isVisible != needsOwn { chevron.isVisible = needsOwn; setOpen(isOpen) }
         onButtonMoved?(overflow)
+        // 何かの拍子にしまえていなければ、やり直す
+        if trusted, !entries.isEmpty, separator.length <= 8, Date().timeIntervalSince(lastFix) > 5 {
+            lastFix = Date()
+            busy = true
+            Task { await finish() }
+        }
     }
+    @ObservationIgnored private var lastFix = Date.distantPast
 
     private var leftLimit: CGFloat {
         guard let screen = separator.button?.window?.screen ?? NSScreen.main else { return 0 }
@@ -85,7 +92,10 @@ final class Shelf {
         let kept = entries.filter { old in !found.contains { $0.id == old.id }
             && NSRunningApplication(processIdentifier: old.pid)?.isTerminated == false
             && MenuBar.item(id: old.id, pid: old.pid) == nil }
-        entries = kept + found
+        // 箱の中の順番は覚えておき、読み直しても変わらないようにする
+        let ids = Layout.ordered((kept + found).map(\.id), like: UserDefaults.standard.stringArray(forKey: "order") ?? [])
+        entries = ids.compactMap { id in (kept + found).first { $0.id == id } }
+        if !entries.isEmpty { UserDefaults.standard.set(ids, forKey: "order") }
         await finish()
         // 起動した直後などは、読み取りが空になることがある
         if entries.isEmpty, retries < 3 {
@@ -102,6 +112,9 @@ final class Shelf {
 
     /// 区切りを広げてしまう。幅がわずかに合わないと無視されるので、「«」が出るまで少しずつ狭める。
     private func hide() async {
+        // 左に広がったものを畳んだ直後は、区切りがまだノッチの左にある。右に戻ってから幅を決める
+        for _ in 0..<15 where edge <= leftLimit { try? await Task.sleep(for: .milliseconds(40)) }
+        if edge <= leftLimit { reveal(); try? await Task.sleep(for: .milliseconds(350)) }
         let full = Layout.hidingLength(edge: edge, leftLimit: leftLimit)
         for trim in stride(from: CGFloat(0), through: 60, by: 12) {
             separator.length = max(8, full - trim)
@@ -116,10 +129,19 @@ final class Shelf {
     /// 区切りを縮めてもノッチの右に入りきらないものは、macOS が「«」に畳んだままで、場所も調べられない。
     /// そのときだけ、本物の「«」を押して広げる。
     private func expand() async {
-        guard let mark = MenuBar.overflowFrame() else { return }
-        MenuBar.click(CGPoint(x: mark.midX, y: mark.midY))
-        for _ in 0..<20 where MenuBar.overflowFrame(expanded: true) == nil { try? await Task.sleep(for: .milliseconds(40)) }
-        try? await Task.sleep(for: .milliseconds(250))
+        onButtonMoved?(nil)
+        for _ in 0..<3 {
+            try? await Task.sleep(for: .milliseconds(80))   // 重ねた「⌄」が消えるのを待たないと、クリックが届かない
+            guard let mark = MenuBar.overflowFrame() else { return }
+            MenuBar.click(CGPoint(x: mark.midX, y: mark.midY))
+            for _ in 0..<15 {
+                try? await Task.sleep(for: .milliseconds(40))
+                if MenuBar.overflowFrame(expanded: true) != nil {
+                    try? await Task.sleep(for: .milliseconds(200))
+                    return
+                }
+            }
+        }
     }
     /// 広がったままだと、区切りを広げても畳まれない。
     private func collapse() async {
@@ -152,9 +174,32 @@ final class Shelf {
     func press(_ entry: Entry) async -> Bool {
         guard !busy else { return false }
         busy = true
+        reveal()
+        try? await Task.sleep(for: .milliseconds(350))
+        // ノッチの右に出てこないものは、メニューがノッチの左に開いてしまうので、写しを出す
+        if MenuBar.item(id: entry.id, pid: entry.pid) == nil, let rows = await readMenu(entry) {
+            await finish()
+            guard let row = MenuMirror.choose(rows, at: menuPoint()) else { return true }
+            busy = true
+            await expand()
+            var done = false
+            if let icon = MenuBar.element(id: entry.id, pid: entry.pid) { done = await MenuMirror.press(row, in: icon) }
+            try? await Task.sleep(for: .milliseconds(200))
+            await finish()
+            return done
+        }
         let done = await pressNow(entry)
         await finish()
         return done
+    }
+
+    /// 写しのメニューを出す場所（「⌄」の左下）
+    @ObservationIgnored var menuPoint: () -> NSPoint = { NSEvent.mouseLocation }
+
+    private func readMenu(_ entry: Entry) async -> [MenuRow]? {
+        await expand()
+        guard let icon = MenuBar.element(id: entry.id, pid: entry.pid) else { return nil }
+        return await MenuMirror.read(icon)
     }
 
     private func pressNow(_ entry: Entry) async -> Bool {
