@@ -28,7 +28,71 @@ final class LayoutTests: XCTestCase {
         XCTAssertNil(Layout.firstPart(ink: ink("....."), minWidth: 4, gap: 2))
     }
 
-    func testOrderedKeepsSavedOrder() {
-        XCTAssertEqual(Layout.ordered(["d", "c", "a"], like: ["a", "b", "c"]), ["a", "c", "d"])
+    func testArrowKeys() {
+        XCTAssertEqual(Layout.select(nil, .right, count: 7), 0)
+        XCTAssertEqual(Layout.select(nil, .up, count: 7), 6)
+        XCTAssertEqual(Layout.select(1, .down, count: 7), 5)
+        XCTAssertEqual(Layout.select(3, .down, count: 7), 3)   // 下に何もない
+        XCTAssertEqual(Layout.select(0, .left, count: 7), 0)
+        XCTAssertNil(Layout.select(nil, .down, count: 0))
+    }
+    func testGlideMatchesMeasuredMotion() {
+        XCTAssertEqual(Layout.glide(0), 0)
+        for (time, moved) in [(0.072, 0.07), (0.139, 0.40), (0.205, 0.69), (0.305, 0.92), (0.405, 1.0)] {   // 実機で測った値
+            XCTAssertEqual(Layout.glide(time), moved, accuracy: 0.06)
+        }
+    }
+
+    /// 大きいほど左。順番だけを見る。
+    private func order(_ table: [String: Double]?) -> [String]? { table?.sorted { $0.value > $1.value }.map(\.key) }
+    func testPlaceBesideAnchor() {
+        let table = ["a": 500.0, "b": 400, "|": 300, "c": 200, "d": 100, "clock": 0]
+        XCTAssertEqual(order(Layout.place(["d"], beside: "|", left: true, in: table)), ["a", "b", "d", "|", "c", "clock"])
+        XCTAssertEqual(order(Layout.place(["a"], beside: "|", left: false, in: table)), ["b", "|", "a", "c", "d", "clock"])
+        XCTAssertEqual(order(Layout.place(["b"], beside: "c", left: false, in: table)), ["a", "|", "c", "b", "d", "clock"])
+        XCTAssertEqual(order(Layout.place(["|"], beside: "a", left: true, in: table)), ["|", "a", "b", "c", "d", "clock"])
+    }
+    func testPlaceKeepsGroupAndMakesRoom() {
+        let table = ["a": 300.2, "|": 300, "x1": 20.0, "x2": 30, "clock": 0]
+        let result = Layout.place(["x1", "x2"], beside: "|", left: true, in: table)
+        XCTAssertEqual(order(result), ["a", "x2", "x1", "|", "clock"])
+        XCTAssertGreaterThan(result!["x1"]! - result!["|"]!, 1)
+        XCTAssertNil(Layout.place(["x1"], beside: "なし", left: true, in: table))
+        XCTAssertNil(Layout.place([], beside: "|", left: true, in: table))
+    }
+    func testPlaceManyTimesStaysInOrder() {
+        var table = ["|": 300.0, "clock": 0], expected: [String] = []
+        for n in 0..<60 { table["i\(n)"] = Double(n) + 0.5; table = Layout.place(["i\(n)"], beside: "|", left: true, in: table)!; expected.append("i\(n)") }
+        XCTAssertEqual(order(table), expected + ["|", "clock"])
+    }
+
+    func testRoomFitsWideIcons() {
+        XCTAssertEqual(Layout.slot(width: 24), 38)
+        XCTAssertEqual(Layout.slot(width: 62), 62)
+        XCTAssertEqual(Layout.room(width: 22), 48)
+        XCTAssertEqual(Layout.room(width: 36), 48)
+        XCTAssertEqual(Layout.room(width: 62), 74)   // 絵の右に数字が付くもの
+    }
+
+    /// macOS が付け直した数字が同じになったり、左端だけ古いまま残ったりしても、箱の順番を保つ。
+    func testKeep() {
+        let tied = ["a": 892.0, "b": 868, "c": 868, "d": 690, "own": 311, "x": 700, "e": 229]
+        let kept = Layout.keep(["a", "b", "c", "d"], leftOf: "own", in: tied)
+        XCTAssertEqual(order(kept.filter { $0.key != "x" }), ["a", "b", "c", "d", "own", "e"])
+        XCTAssertEqual(kept["x"], 700)
+        let stale = ["a": 634.0, "b": 613, "c": 750, "d": 690, "own": 311, "e": 229]   // a と b だけ古い数字
+        XCTAssertEqual(order(Layout.keep(["a", "b", "c", "d"], leftOf: "own", in: stale)), ["a", "b", "c", "d", "own", "e"])
+        let fine = ["a": 500.0, "b": 400, "own": 300, "e": 200]
+        XCTAssertEqual(Layout.keep(["a", "b", "e"], leftOf: "own", in: fine), fine)   // 合っていれば触らない
+        XCTAssertEqual(Layout.keep(["b", "a"], leftOf: "なし", in: fine), fine)
+    }
+
+    /// 途中で数字が付け直されても、元の隣へ戻る。
+    func testPutBack() {
+        let old = ["a": 400.0, "b": 300, "c": 200, "own": 100, "d": 50]
+        func order(_ table: [String: Double]) -> [String] { table.sorted { $0.value > $1.value }.map(\.key) }
+        let renumbered = ["a": 900.0, "c": 700, "own": 500, "b": 450, "d": 100]   // b を出している間に付け直された
+        XCTAssertEqual(order(Layout.putBack(["b"], as: old, in: renumbered)), ["a", "b", "c", "own", "d"])
+        XCTAssertEqual(order(Layout.putBack(["a", "c"], as: old, in: ["b": 800, "own": 500, "a": 480, "c": 470, "d": 10])), ["a", "b", "c", "own", "d"])
     }
 }

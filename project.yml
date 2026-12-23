@@ -9,7 +9,7 @@ targets:
     settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: com.iam74k4.MenuBarTuck, ENABLE_HARDENED_RUNTIME: YES } }
     info:
       path: Generated/Info.plist
-      properties: { LSUIElement: true, CFBundleDisplayName: MenuBarTuck, CFBundleShortVersionString: $(MARKETING_VERSION), CFBundleVersion: $(CURRENT_PROJECT_VERSION) }
+      properties: { LSUIElement: true, CFBundleDisplayName: MenuBarTuck, CFBundleDevelopmentRegion: ja, CFBundleLocalizations: [ja], CFBundleShortVersionString: $(MARKETING_VERSION), CFBundleVersion: $(CURRENT_PROJECT_VERSION) }
   MenuBarTuckTests:
     type: bundle.unit-test
     platform: macOS
