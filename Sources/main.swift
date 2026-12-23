@@ -309,7 +309,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
            drop: { [weak self] spot in Task { await self?.settle(item, at: spot, glyph: await glyph.value) } })
     }
     /// しまうときは、macOS がアイコンを元の場所へ戻しきる前に、すぐ動かす。並べ替えは、標準の⌘ドラッグが落ち着くのを待つ。
-    private func settle(_ item: BarItem, at spot: Shelf.Spot, glyph: NSImage?) async {
+    private func settle(_ item: BarItem, at spot: Shelf.Spot, glyph: Glyph?) async {
         let entry = Shelf.Entry(id: item.id, pid: item.pid, name: item.name, width: item.frame.width, glyph: glyph)
         if spot != .box {
             try? await Task.sleep(for: .milliseconds(500))
@@ -324,7 +324,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !drag.running, shelf.pressing == nil else { return }
         selection.dragging = entry.id
         let bar = shelf.shown()
-        drag.start(from: NSEvent.mouseLocation, image: entry.glyph, tint: tint, find: { [weak self] p in
+        drag.start(from: NSEvent.mouseLocation, image: entry.glyph?.image(tint: tint), tint: tint, find: { [weak self] p in
             guard let self, self.inBar(p), !self.buttonFrame.insetBy(dx: 0, dy: -8).contains(p) else { return nil }
             return self.slot(p.x, in: bar)
         }, over: { [weak self] _ in if self?.drag.running == false { self?.selection.dragging = nil } },

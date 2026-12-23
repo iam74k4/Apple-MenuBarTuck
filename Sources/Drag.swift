@@ -26,7 +26,6 @@ final class DragLoop {
         guard !running else { return }
         running = true
         picture.image = image
-        picture.contentTintColor = tint
         if let image { ghost.setContentSize(image.size) }
         line.contentView?.layer?.backgroundColor = tint.cgColor
         let bar = (NSScreen.screens.first?.frame.maxY ?? 0) - 19

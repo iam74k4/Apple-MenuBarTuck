@@ -5,7 +5,7 @@ import Observation
 /// ふだんは区切りを広げて、左側を macOS の「«」に畳ませている。
 @MainActor @Observable
 final class Shelf {
-    struct Entry: Identifiable { let id: String; let pid: pid_t; let name: String; let width: CGFloat; var glyph: NSImage? }
+    struct Entry: Identifiable { let id: String; let pid: pid_t; let name: String; let width: CGFloat; var glyph: Glyph? }
 
     private(set) var entries: [Entry] = []          // メニューバーの並び順
     private(set) var trusted = AXIsProcessTrusted()
@@ -34,7 +34,7 @@ final class Shelf {
     @ObservationIgnored private var healed = false   // しまい直しを見たか
     @ObservationIgnored private var lastFix = Date.distantPast
     @ObservationIgnored private var fixes = 0
-    @ObservationIgnored private var glyphs: [String: NSImage] = [:]
+    @ObservationIgnored private var glyphs: [String: Glyph] = [:]
     @ObservationIgnored private var lost: [String] = []   // しまったはずなのに、見つからないもの
     @ObservationIgnored private var unnamed: Set<String> = []   // 並び順の表での名前が分からないもの
     @ObservationIgnored private var spilled: Set<String> = []   // ノッチの右に出しきれないと分かったもの
@@ -340,7 +340,7 @@ final class Shelf {
     }
     private func entry(_ item: BarItem) -> Entry {
         Entry(id: item.id, pid: item.pid, name: item.name, width: item.frame.width,
-              glyph: glyphs[item.id] ?? NSRunningApplication(processIdentifier: item.pid)?.icon)
+              glyph: glyphs[item.id] ?? NSRunningApplication(processIdentifier: item.pid)?.icon.map { Glyph(base: $0) })
     }
 
     /// 初めて見るアイコンの絵を撮る。区切りを縮めて場所を変え、2回撮る。
@@ -578,7 +578,7 @@ final class Shelf {
         }
         entries.removeAll { $0.id.hasPrefix(app) }
         if spot == .box {
-            if entry.glyph?.isTemplate == true { glyphs[entry.id] = entry.glyph }   // アプリのロゴは仮の絵なので、覚えない
+            if entry.glyph?.base.isTemplate == true { glyphs[entry.id] = entry.glyph }   // アプリのロゴは仮の絵なので、覚えない
             entries += group.isEmpty ? [entry] : group.map(self.entry)
         }
         spilled.remove(entry.id)
@@ -687,7 +687,7 @@ final class Shelf {
         makeDivider(name, position: d.double(forKey: Self.key(name)), using: probe)
         steps.append(Step(id: entry.id, name: oldName, position: oldPosition))
         entries.append(entry)
-        if entry.glyph?.isTemplate == true { glyphs[entry.id] = entry.glyph }   // アプリのロゴは仮の絵なので、覚えない
+        if entry.glyph?.base.isTemplate == true { glyphs[entry.id] = entry.glyph }   // アプリのロゴは仮の絵なので、覚えない
         _ = await hide()
         NSStatusBar.system.removeStatusItem(old)
         remember()

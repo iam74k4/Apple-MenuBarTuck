@@ -195,7 +195,7 @@ enum MenuBar {
     }
 
     /// 今見えているアイコン1つの絵。しまった直後の箱の中に使う。
-    static func glyph(of item: BarItem) async -> NSImage? {
+    static func glyph(of item: BarItem) async -> Glyph? {
         let area = item.frame.insetBy(dx: -4, dy: 0)
         guard let image = await capture(area) else { return nil }
         return glyphs(from: [Shot(items: [item], image: image, area: area)])[item.id]
@@ -218,7 +218,7 @@ enum MenuBar {
 
     /// 違う場所で撮ったものを重ねて、アイコンの絵だけを取り出す。
     /// 背景との差のうち小さいほうを取ると、場所ごとに違う壁紙の模様は消えて、どちらにもあるアイコンだけが残る。
-    static func glyphs(from shots: [Shot]) -> [String: NSImage] {
+    static func glyphs(from shots: [Shot]) -> [String: Glyph] {
         var marks: [String: Ink] = [:]
         for shot in shots {
             let scale = CGFloat(shot.image.width) / shot.area.width
@@ -231,74 +231,5 @@ enum MenuBar {
             }
         }
         return marks.compactMapValues(\.glyph)
-    }
-}
-
-/// 背景との明るさの差。左右の端の色から背景を見積もる。
-struct Ink {
-    private let width: Int, height: Int, scale: CGFloat
-    private var depth: [Double]
-    private var floor = 0.06   // これより薄いものは、背景とみなす
-
-    init?(_ image: CGImage, scale: CGFloat) {
-        let w = image.width, h = image.height
-        var px = [UInt8](repeating: 0, count: w * h * 4)
-        guard w > 2, let ctx = Self.context(&px, w, h) else { return nil }
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        func light(_ x: Int, _ y: Int) -> Double {
-            let i = (y * w + x) * 4
-            return (0.3 * Double(px[i]) + 0.59 * Double(px[i + 1]) + 0.11 * Double(px[i + 2])) / 255
-        }
-        depth = [Double](repeating: 0, count: w * h)
-        for y in 0..<h {
-            let left = light(0, y), right = light(w - 1, y)
-            for x in 0..<w { depth[y * w + x] = abs(light(x, y) - (left + (right - left) * Double(x) / Double(w - 1))) }
-        }
-        (width, height, self.scale) = (w, h, scale)
-        // 上下の端は、いつもは何も描かれていない。そこに模様があるのは、macOS がアイコンの後ろに壁紙をそのまま出しているとき。
-        // 端にある色はどれも背景とみなして、そのどれとも違うところだけを残す
-        let edge = [0, 1, h - 2, h - 1].flatMap { y in (0..<w).map { y * w + $0 } }
-        guard edge.reduce(0, { $0 + depth[$1] }) / Double(edge.count) > 0.05 else { return }
-        func color(_ i: Int) -> SIMD3<Float> { SIMD3(Float(px[i * 4]), Float(px[i * 4 + 1]), Float(px[i * 4 + 2])) / 255 }
-        let ground = edge.map(color)
-        for i in depth.indices {
-            let c = color(i)
-            depth[i] = Double(ground.reduce(Float(3)) { let d = $1 - c; return min($0, (d * d).sum()) }.squareRoot())
-        }
-        floor = 0.5
-    }
-
-    func common(with other: Ink) -> Ink {
-        guard other.width == width, other.height == height, floor == other.floor else { return floor <= other.floor ? self : other }
-        var result = self
-        for i in depth.indices { result.depth[i] = min(depth[i], other.depth[i]) }
-        return result
-    }
-
-    /// 1色の絵。何も写っていなければ nil。
-    var glyph: NSImage? {
-        let columns = (0..<width).map { x in (0..<height).reduce(0) { max($0, depth[$1 * width + x]) } }
-        guard let strongest = columns.max(), strongest > 0.12 else { return nil }
-        // 箱の1マスより幅広のものは、余白を切る。「絵＋数字」なら、左の絵だけにする（数字は変わるので、写しても古くなる）
-        var range = 0..<width
-        if CGFloat(width) / scale > Layout.cell {
-            range = Layout.firstPart(ink: columns.map { $0 > strongest * max(0.24, floor) }, minWidth: Int(10 * scale), gap: Int(2 * scale)) ?? range
-        }
-        let peak = columns[range].max() ?? strongest   // 残した部分の中で、いちばん濃いところを基準にする
-        var px = [UInt8](repeating: 0, count: range.count * height * 4)
-        for y in 0..<height {
-            for x in range {
-                px[(y * range.count + x - range.lowerBound) * 4 + 3] = UInt8(max(0, min(1, (depth[y * width + x] / peak - floor) / (0.96 - floor))) * 255)
-            }
-        }
-        guard let image = Self.context(&px, range.count, height)?.makeImage() else { return nil }
-        let result = NSImage(cgImage: image, size: CGSize(width: CGFloat(range.count) / scale, height: CGFloat(height) / scale))
-        result.isTemplate = true
-        return result
-    }
-
-    private static func context(_ px: inout [UInt8], _ w: Int, _ h: Int) -> CGContext? {
-        CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
-                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
     }
 }

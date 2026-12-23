@@ -88,8 +88,14 @@ private struct Cell: View {
     }
 
     @ViewBuilder private var glyph: some View {
-        if let image = entry.glyph, image.isTemplate, image.size.width <= Layout.cell { Image(nsImage: image) }
-        else if let image = entry.glyph { Image(nsImage: image).resizable().scaledToFit().frame(width: 22, height: 22) }
-        else { Image(systemName: "app.dashed") }
+        if let glyph = entry.glyph {
+            let fits = glyph.base.isTemplate && glyph.base.size.width <= Layout.cell
+            ZStack {
+                Image(nsImage: glyph.base).resizable()
+                if let color = glyph.color { Image(nsImage: color).resizable() }
+            }
+            .aspectRatio(glyph.base.size, contentMode: .fit)
+            .frame(width: fits ? glyph.base.size.width : 22, height: fits ? glyph.base.size.height : 22)
+        } else { Image(systemName: "app.dashed") }
     }
 }
