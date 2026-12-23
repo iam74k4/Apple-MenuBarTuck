@@ -2,17 +2,29 @@ import CoreGraphics
 
 /// メニューバーの並びの計算。画面に触らないので、テストできる。
 enum Layout {
-    static let markLength: CGFloat = 12
-
-    /// 区切りをこの幅にすると、それより左が macOS の「«」に畳まれる。
-    /// 広すぎると区切りそのものが無視されるので、ノッチまでの幅ちょうどにする。
+    /// 区切りをこの幅にすると、それより左が macOS の「«」の中へ畳まれる。
+    /// 広すぎると区切りそのものが無視されるので、ノッチ（または画面の左側）までの幅ちょうどにする。
     static func hidingLength(edge: CGFloat, leftLimit: CGFloat) -> CGFloat {
-        max(markLength, edge - leftLimit - 20)
+        max(8, edge - leftLimit - 20)
     }
 
-    /// 「«」が押されて、区切りがノッチの左へ移ったか。
-    static func isExpanded(maxX: CGFloat, leftLimit: CGFloat) -> Bool { maxX < leftLimit }
+    /// 区切りより左にあるものが「しまう」対象。
+    static func isHidden(itemMidX: CGFloat, edge: CGFloat) -> Bool { itemMidX < edge }
 
-    /// 幅が広すぎて macOS に無視されたか。無視されると、右端が右へ大きく飛び出す。
-    static func isIgnored(maxX: CGFloat, edge: CGFloat, length: CGFloat) -> Bool { maxX > edge + length / 2 }
+    /// 箱の左端。ボタンの真下に中央をそろえ、画面からはみ出さない。
+    static func panelX(buttonMidX: CGFloat, width: CGFloat, screen: ClosedRange<CGFloat>) -> CGFloat {
+        min(max(buttonMidX - width / 2, screen.lowerBound + 8), screen.upperBound - width - 8)
+    }
+
+    static func columns(for count: Int) -> Int { min(max(count, 1), 4) }
+
+    /// 列ごとの「何か描いてあるか」から、最初のひとかたまりを探す。minWidth より細いものは、次とまとめる。
+    static func firstPart(ink: [Bool], minWidth: Int, gap: Int) -> Range<Int>? {
+        guard let start = ink.firstIndex(of: true) else { return nil }
+        var last = start
+        for x in start..<ink.count {
+            if ink[x] { last = x } else if x - last >= gap, last - start + 1 >= minWidth { break }
+        }
+        return start..<(last + 1)
+    }
 }
