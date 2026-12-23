@@ -1,7 +1,7 @@
 import AppKit
 import ApplicationServices
 
-/// ほかのアプリのメニューの写し。ノッチの左にはみ出したアイコンのメニューを、「⌄」の下に出すために使う。
+/// ほかのアプリのメニューの写し。ノッチの左にはみ出したアイコンのメニューを、「«」の下に出すために使う。
 struct MenuRow: Equatable {
     var title = "", enabled = true, mark = "", key = "", modifiers = 0, path: [Int] = [], children: [MenuRow] = []
     var isSeparator: Bool { title.isEmpty && children.isEmpty }

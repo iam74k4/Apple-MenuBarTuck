@@ -22,14 +22,14 @@ final class DragLoop {
     }
 
     /// find は、その場所で離したらどこに入るか。over は、行き先が変わるたびに呼ぶ。
-    func start(image: NSImage?, tint: NSColor, find: @escaping (NSPoint) -> Target?, over: @escaping (Shelf.Spot?) -> Void, drop: @escaping (Shelf.Spot) -> Void) {
+    func start(from: NSPoint, image: NSImage?, tint: NSColor, find: @escaping (NSPoint) -> Target?, over: @escaping (Shelf.Spot?) -> Void, drop: @escaping (Shelf.Spot) -> Void) {
         guard !running else { return }
         running = true
         picture.image = image
         picture.contentTintColor = tint
         if let image { ghost.setContentSize(image.size) }
         line.contentView?.layer?.backgroundColor = tint.cgColor
-        let from = NSEvent.mouseLocation, bar = (NSScreen.screens.first?.frame.maxY ?? 0) - 19
+        let bar = (NSScreen.screens.first?.frame.maxY ?? 0) - 19
         var moved = false
         timer = Timer(timeInterval: 1 / 120, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {

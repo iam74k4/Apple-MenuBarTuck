@@ -6,20 +6,15 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var shelf: Shelf!
     private var box: BoxPanel!
-    private var cover: NSPanel!      // 「«」の上に重ねて隠す、「⌄」のボタン
-    private var veil: NSPanel!       // しまう間だけ、消えていくアイコンの上に重ねる背景
-    private let cloth = CALayer()
-    private var veilUse = 0, veilOffset: CGFloat?   // 「⌄」と一緒に動かすときの、「⌄」からのずれ
+    private var button: NSPanel!     // 「«」の上に重ねる、目に見えないボタン
     private let selection = Selection()
     private var outside: Any?
     private var isOpen = false
     private var timer: Timer?, apps: NSKeyValueObservation?
     private let drag = DragLoop()
     private var listed: [Shelf.Entry] = []   // 「しまうアイコン」に並べたもの（左から）
-    private var glide: Timer?, reading = false, movedAgain = false
-    private var mark = CGRect.zero   // 「«」の場所（左上が原点）
-    private var placed = CGRect.zero, backdropDue = Date.distantPast, unsettled = Date.distantPast, drawing = false, resting = false
-    private var coverView: CoverView? { cover.contentView as? CoverView }
+    private var placed = CGRect.zero, reading = false, movedAgain = false
+    private var buttonView: ButtonView? { button.contentView as? ButtonView }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         shelf = Shelf()
@@ -33,30 +28,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             spread: { [weak self] in self?.spreadAll() }))
         box.onKey = { [weak self] in self?.key($0) ?? false }
         box.onRight = { [weak self] in self?.pressSelected(right: true) }
-        cover = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        dress(cover, level: .statusBar)
-        cover.contentView = CoverView { [weak self] in self?.clicked(right: $0) }
-
-        veil = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        dress(veil, level: .statusBar)
-        veil.ignoresMouseEvents = true
-        veil.contentView = NSView()
-        veil.contentView?.wantsLayer = true
-        cloth.actions = ["position": NSNull(), "bounds": NSNull(), "contents": NSNull()]
-        veil.contentView?.layer?.masksToBounds = true
-        veil.contentView?.layer?.addSublayer(cloth)
+        button = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        dress(button, level: .statusBar)
+        button.contentView = ButtonView { [weak self] in self?.clicked(right: $0) }
 
         shelf.onClick = { [weak self] in self?.clicked(right: $0) }
-        shelf.onButtonMoved = { [weak self] in self?.placeCover($0) }
-        shelf.onBarShown = { [weak self] in self?.barShown($0) }
-        shelf.onSlide = { [weak self] in
-            guard let self else { return }
-            switch $0 {
-            case .out: self.castLeft()
-            case .back(let width): self.cast(beside: self.mark, width: width)
-            case .done: self.uncast()
-            }
-        }
+        shelf.onButtonMoved = { [weak self] in self?.placeButton($0) }
+        shelf.onBarHidden = { [weak self] in self?.close(); self?.placeButton(nil) }   // 全画面の動画などでメニューバーが隠れたら、一緒に隠れる
         shelf.menuPoint = { [weak self] in
             let button = self?.buttonFrame ?? .zero
             return NSPoint(x: button.minX + 5, y: button.minY - 4)
@@ -69,22 +47,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { MainActor.assumeIsolated { quit ? self?.shelf.prune() : self?.appsLaunched(launched) } }
         }
         workspace.addObserver(self, selector: #selector(close), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
-        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification, NSWorkspace.didWakeNotification,
-                     NSWorkspace.screensDidWakeNotification, NSWorkspace.accessibilityDisplayOptionsDidChangeNotification] {
-            workspace.addObserver(self, selector: #selector(backdropSoon), name: name, object: nil)
-        }
-        for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
-            workspace.addObserver(self, selector: #selector(rest), name: name, object: nil)
-        }
-        for name in ["AppleInterfaceThemeChangedNotification", "com.apple.desktop", "com.apple.screenIsUnlocked"] {   // 明るさ、壁紙、ロックを外したとき
-            DistributedNotificationCenter.default().addObserver(self, selector: #selector(backdropSoon), name: .init(name), object: nil)
-        }
         NotificationCenter.default.addObserver(self, selector: #selector(close), name: NSWindow.didResignKeyNotification, object: box)
         NotificationCenter.default.addObserver(self, selector: #selector(screenChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        // メニューバーのアイコンを⌘ドラッグし始めたら、「⌄」にしまえるようにする
+        // メニューバーのアイコンを⌘ドラッグし始めたら、「«」にしまえるようにする
         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
             guard event.modifierFlags.contains(.command) else { return }
-            MainActor.assumeIsolated { self?.dragFromBar() }
+            let p = event.locationInWindow   // 窓のない知らせなので、画面の座標
+            MainActor.assumeIsolated { self?.dragFromBar(at: p) }
         }
         timer = .scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -152,97 +121,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc private func spreadAll() { close(); Task { await shelf.spreadAll() } }
 
-    /// 全画面の動画などでメニューバーが隠れたら、一緒に隠れる。出てきたら、背景を撮り直してから出る。
-    private func barShown(_ shown: Bool) {
-        coverView?.backdrop = nil
-        backdropDue = .distantPast
-        if !shown { close(); placeCover(nil); veil.orderOut(nil) }
-    }
-
     /// 隣のアイコンが増えたり減ったりして「«」が動き始めたら、すぐに追いかける。
     private func barMoved() {
         guard !reading else { movedAgain = true; return }
-        guard cover.isVisible else { return }
-        let start = CACurrentMediaTime()
+        guard button.isVisible else { return }
         reading = true
         Task {
-            if let mark = await MenuBar.findMark(), cover.isVisible { placeCover(mark.frame, since: start) }
+            if let mark = await MenuBar.findMark(), button.isVisible { placeButton(mark.frame) }
             try? await Task.sleep(for: .milliseconds(100))
             reading = false
             if movedAgain { movedAgain = false; barMoved() }
         }
     }
 
-    private func placeCover(_ mark: CGRect?, since start: Double = CACurrentMediaTime()) {
-        guard let mark, let top = NSScreen.screens.first?.frame.maxY else { stopGliding(); placed = .zero; return cover.orderOut(nil) }
-        let frame = CGRect(x: mark.minX - CoverView.margin, y: top - mark.maxY - 1, width: mark.width + CoverView.margin * 2, height: mark.height + 2)
-        self.mark = mark
-        cover.appearance = shelf.barAppearance   // メニューバーの文字の色（壁紙で変わる）に合わせる
+    private func placeButton(_ mark: CGRect?) {
+        guard let mark, let top = NSScreen.screens.first?.frame.maxY else { placed = .zero; return button.orderOut(nil) }
+        let frame = CGRect(x: mark.minX - ButtonView.margin, y: top - mark.maxY - 1, width: mark.width + ButtonView.margin * 2, height: mark.height + 2)
+        button.appearance = shelf.barAppearance   // メニューバーの文字の色（壁紙で変わる）に合わせる
         if placed != frame {   // 窓の位置は端数が丸められるので、頼んだ位置どうしで比べる
             placed = frame
-            moveCover(to: frame, since: start)
+            button.setFrame(frame, display: true)
+            if isOpen, shelf.pressing == nil { placeBox() }
         }
-        // 背景の絵ができるまでは出さない（出すと、四角い地が見えてしまう）
-        if !cover.isVisible, coverView?.backdrop != nil || !shelf.canSeeIcons { cover.orderFrontRegardless() }
-        refreshBackdrop(mark)
+        if !button.isVisible { button.orderFrontRegardless() }
     }
-
-    /// 「⌄」を、macOS がアイコンを動かすのと同じ速さで動かす。初めて出すときは、その場に置く。
-    private func moveCover(to frame: CGRect, since start: Double) {
-        let from = cover.frame.minX
-        guard cover.isVisible, coverView?.backdrop != nil, abs(from - frame.minX) > 1 else {
-            stopGliding()
-            cover.setFrame(frame, display: true)
-            coverView?.alignBackdrop()
-            return
-        }
-        glide?.invalidate()
-        cover.setFrame(CGRect(origin: CGPoint(x: from, y: frame.minY), size: frame.size), display: true)
-        glide = Timer(timeInterval: 1 / 120, repeats: true) { [weak self] timer in
-            MainActor.assumeIsolated {
-                guard let self else { return timer.invalidate() }
-                let time = CACurrentMediaTime() - start
-                self.cover.setFrameOrigin(NSPoint(x: from + (frame.minX - from) * Layout.glide(time), y: frame.minY))
-                if time > 0.55 {
-                    self.stopGliding()
-                    self.cover.setFrame(frame, display: true)
-                }
-                self.coverView?.alignBackdrop()
-                if self.veil.isVisible { self.alignVeil() }
-                if self.isOpen, self.shelf.pressing == nil { self.placeBox() }
-            }
-        }
-        RunLoop.main.add(glide!, forMode: .common)
-    }
-    private func stopGliding() {
-        glide?.invalidate()
-        glide = nil
-    }
-
-    /// 後ろの「«」を消す背景を撮り直す。画面が変わったきっかけで撮り、念のため1分に1回も撮る。
-    private func refreshBackdrop(_ mark: CGRect) {
-        guard shelf.canSeeIcons else { coverView?.backdrop = nil; return }
-        guard !drawing, !resting, Date() >= backdropDue else { return }
-        drawing = true
-        backdropDue = Date() + (Date() < unsettled ? 1.5 : 60)
-        Task {
-            let image = await MenuBar.backdrop(around: mark)
-            drawing = false
-            guard shelf.barShown else { return }
-            guard let image else { backdropDue = Date() + 0.2; return }
-            coverView?.backdrop = image
-            if !cover.isVisible { placeCover(mark) }
-        }
-    }
-    /// 切り替わる動きの途中を撮ってしまうことがあるので、少しあとにもう一度撮る。
-    @objc private func backdropSoon() {
-        resting = false
-        (backdropDue, unsettled) = (Date() + 0.4, Date() + 2)
-    }
-    @objc private func rest() { resting = true }   // 画面が消えている間は撮らない
 
     /// 今のボタンの場所（左下が原点）
-    private var buttonFrame: CGRect { cover.isVisible ? placed : shelf.ownButtonFrame }
+    private var buttonFrame: CGRect { button.isVisible ? placed : shelf.ownButtonFrame }
 
     // MARK: 箱
 
@@ -254,15 +159,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         isOpen = true
         box.orderFrontRegardless()
         box.makeKey()
-        coverView?.open = true
+        buttonView?.open = true
         withAnimation(.spring(duration: 0.24, bounce: 0.18)) { selection.shown = true }
         outside = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in MainActor.assumeIsolated { self?.close() } }
     }
 
-    /// 「⌄」の真下に置く。「⌄」が動いている途中なら、一緒に動く。
+    /// 「«」の真下に置く。
     @discardableResult
     private func placeBox() -> Bool {
-        let c = cover.isVisible ? cover.frame : shelf.ownButtonFrame
+        let c = buttonFrame
         guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(c) }), let view = box.contentView else { return false }
         let size = view.fittingSize, shadow = BoxView.shadow
         let x = Layout.panelX(buttonMidX: c.midX, width: size.width, screen: (screen.frame.minX - shadow + 8)...(screen.frame.maxX + shadow - 8))
@@ -275,7 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         isOpen = false
         if let outside { NSEvent.removeMonitor(outside) }
         outside = nil
-        coverView?.open = false
+        buttonView?.open = false
         withAnimation(.easeOut(duration: 0.13)) { selection.shown = false } completion: { [weak self] in
             if self?.isOpen == false { self?.box.orderOut(nil) }   // 閉じかけでまた開いたら、消さない
         }
@@ -284,6 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func press(_ entry: Shelf.Entry, right: Bool) {
         guard shelf.pressing == nil else { return }
         let right = right || NSEvent.modifierFlags.contains(.control)
+        buttonView?.open = false   // 押したアイコンが出てくる間、「«」は横へ動く
         Task { await shelf.press(entry, right: right) { close() } }
     }
     private func pressSelected(right: Bool) {
@@ -333,7 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func allowMoving() { _ = askAccessNow("どのアイコンも出し入れするには、許可が必要です") }
-    /// 確認の窓は、Task の中から直に出すと、閉じるまでほかの Task が止まり、「⌄」も動かなくなる。
+    /// 確認の窓は、Task の中から直に出すと、閉じるまでほかの Task が止まり、ボタンも動かなくなる。
     private func askAccess(_ title: String, _ hint: String) async -> Bool {
         await withCheckedContinuation { done in
             RunLoop.main.perform { MainActor.assumeIsolated { done.resume(returning: self.askAccessNow(title, hint)) } }
@@ -373,7 +279,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var entry = listed[sender.tag]
         let hide = sender.state == .off
         Task {
-            if hide, let item = MenuBar.item(id: entry.id, pid: entry.pid) { entry.glyph = await MenuBar.ink(of: item)?.glyph }
+            if hide, let item = MenuBar.item(id: entry.id, pid: entry.pid) { entry.glyph = await MenuBar.glyph(of: item) }
             await move(entry, to: hide ? .box : .bar(after: nil))
         }
     }
@@ -382,75 +288,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var tint: NSColor { shelf.barAppearance?.isDark ?? true ? .white : .black }
 
-    /// メニューバーの⌘ドラッグ。「⌄」（とその左）で離すとしまい、ほかの場所では並べ替える。
-    private func dragFromBar() {
-        guard inBar(NSEvent.mouseLocation) else { return }
-        let bar = shelf.shown(), x = NSEvent.mouseLocation.x
-        guard shelf.barShown, let index = bar.firstIndex(where: { ($0.frame.minX...$0.frame.maxX).contains(x) }) else { return }
+    /// メニューバーの⌘ドラッグ。「«」（とその左）で離すとしまい、ほかの場所では並べ替える。
+    /// p は、つかんだところ。アイコンを調べている間にも、ポインタは先へ進む。
+    private func dragFromBar(at p: NSPoint) {
+        guard inBar(p), shelf.barShown else { return }
+        let bar = shelf.shown()
+        guard let index = bar.firstIndex(where: { ($0.frame.minX...$0.frame.maxX).contains(p.x) }) else { return }
         let item = bar[index], before = index > 0 ? bar[index - 1].id : nil
-        let mark = mark, early = Task { await MenuBar.ink(of: item) }
+        let glyph = Task { await MenuBar.glyph(of: item) }   // 箱に並べる絵。動かし始めると、macOS が縮めたり薄くしたりするので、つかんだときに撮る
         let others = bar.filter { $0.id != item.id }
-        drag.start(image: nil, tint: tint, find: { [weak self] p in
+        drag.start(from: p, image: nil, tint: tint, find: { [weak self] p in
             guard let self, self.inBar(p) else { return nil }
             if p.x < self.buttonFrame.maxX { return .init(spot: .box) }
             let spot = self.slot(p.x, in: others).spot
             return spot == .bar(after: before) ? nil : .init(spot: spot)   // 元の場所なら、何もしない
         }, over: { [weak self] in
-            self?.coverView?.targeted = $0 == .box
+            self?.buttonView?.targeted = $0 == .box
             if self?.drag.running == false { Task { try? await Task.sleep(for: .seconds(1.5)); await self?.shelf.keepOrder() } }
         },
-           drop: { [weak self] spot in
-            if spot == .box { self?.cast(beside: mark, width: item.frame.width) }
-            Task { await self?.settle(item, at: spot, early: await early.value) }
-        })
+           drop: { [weak self] spot in Task { await self?.settle(item, at: spot, glyph: await glyph.value) } })
     }
-    /// 標準の⌘ドラッグが、離したところに落ち着くのを待ってから動かす。
-    private func settle(_ item: BarItem, at spot: Shelf.Spot, early: Ink? = nil) async {
-        defer { uncast() }
-        var entry = Shelf.Entry(id: item.id, pid: item.pid, name: item.name, width: item.frame.width, glyph: nil)
-        try? await Task.sleep(for: .milliseconds(spot == .box ? 300 : 500))
-        if spot == .box {
-            // 箱に並べる絵。ドラッグの前後は macOS が縮めたり薄くしたりするので、つかんだときと離したあとの、はっきり写っているほうを使う
-            var late: Ink?
-            if let now = MenuBar.item(id: item.id, pid: item.pid) { late = await MenuBar.ink(of: now) }
-            entry.glyph = [early, late].compactMap { $0 }.max { $0.amount < $1.amount }?.glyph
-        } else {
+    /// しまうときは、macOS がアイコンを元の場所へ戻しきる前に、すぐ動かす。並べ替えは、標準の⌘ドラッグが落ち着くのを待つ。
+    private func settle(_ item: BarItem, at spot: Shelf.Spot, glyph: NSImage?) async {
+        let entry = Shelf.Entry(id: item.id, pid: item.pid, name: item.name, width: item.frame.width, glyph: glyph)
+        if spot != .box {
+            try? await Task.sleep(for: .milliseconds(500))
             let bar = shelf.shown()
             if let now = bar.firstIndex(where: { $0.id == entry.id }), spot == .bar(after: now > 0 ? bar[now - 1].id : nil) { return }   // macOS が、もう並べ替えている
         }
         await move(entry, to: spot, ask: spot == .box)   // ただの並べ替えでは、許可を求めない
-    }
-
-    /// 離したアイコンは「⌄」の隣に一度戻ってくる。背景の絵を重ねて、すぐに吸い込まれたように見せる。
-    private func cast(beside mark: CGRect, width: CGFloat) {
-        // その間「«」が左へずれるので、左にも広げておく（左はいつも空いている）。右どなりのアイコンにはかけない
-        lay(from: mark.minX - width - 24, to: mark.maxX + 4 + Layout.slot(width: width), follows: false)
-    }
-    /// 出すアイコンは、左の隠れたところから「⌄」の後ろを通ってくる。「⌄」から出てくるように、左側を隠す。
-    private func castLeft() { lay(from: mark.minX - 70, to: mark.maxX + 3, follows: true) }
-
-    private func lay(from left: CGFloat, to right: CGFloat, follows: Bool) {
-        guard cover.isVisible, let backdrop = coverView?.backdrop, let top = NSScreen.screens.first?.frame.maxY else { return }
-        veilUse += 1
-        veilOffset = follows ? left - cover.frame.minX : nil
-        let size = CGSize(width: right - left, height: backdrop.area.height)
-        cloth.contents = backdrop.image
-        veil.contentView?.layer?.mask = CoverView.band(in: CGRect(origin: .zero, size: size), half: 10)
-        veil.setFrame(CGRect(origin: CGPoint(x: left, y: top - size.height), size: size), display: true)
-        alignVeil()
-        veil.order(.below, relativeTo: cover.windowNumber)
-    }
-    private func alignVeil() {
-        guard let backdrop = coverView?.backdrop, let top = NSScreen.screens.first?.frame.maxY else { return }
-        if let veilOffset { veil.setFrameOrigin(NSPoint(x: cover.frame.minX + veilOffset, y: veil.frame.minY)) }
-        cloth.frame = backdrop.frame(in: veil.frame, top: top)
-    }
-    private func uncast() {
-        let use = veilUse
-        Task {
-            try? await Task.sleep(for: .milliseconds(600))   // 「⌄」が動き終わるまで
-            if use == veilUse { veil.orderOut(nil) }   // 続けて使われていたら、そのままにする
-        }
     }
 
     /// 箱からのドラッグ。メニューバーで離すと、その場所に出す。
@@ -458,7 +324,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !drag.running, shelf.pressing == nil else { return }
         selection.dragging = entry.id
         let bar = shelf.shown()
-        drag.start(image: entry.glyph, tint: tint, find: { [weak self] p in
+        drag.start(from: NSEvent.mouseLocation, image: entry.glyph, tint: tint, find: { [weak self] p in
             guard let self, self.inBar(p), !self.buttonFrame.insetBy(dx: 0, dy: -8).contains(p) else { return nil }
             return self.slot(p.x, in: bar)
         }, over: { [weak self] _ in if self?.drag.running == false { self?.selection.dragging = nil } },
@@ -476,20 +342,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func move(_ entry: Shelf.Entry, to spot: Shelf.Spot, ask: Bool = true) async {
-        let leaving = spot != .box && shelf.entries.contains { $0.id == entry.id }
-        if leaving { castLeft() }
-        let result = await shelf.move(entry, to: spot)
-        if leaving { uncast() }
-        switch result {
+        switch await shelf.move(entry, to: spot) {
         case .done: break
         case .needsAccess:
-            uncast()   // 確認の窓を出している間、背景の絵でアイコンを隠したままにしない
             let title = spot == .box ? "「\(entry.name)」をここからしまうには、許可が必要です" : "「\(entry.name)」を出すには、許可が必要です"
-            let hint = spot == .box ? "⌘を押しながら「⌄」へドラッグすれば、許可なしでしまえます。\n\n" : "許可なしで出せるのは、最後にしまったものだけです。\n\n"
+            let hint = spot == .box ? "⌘を押しながら「«」へドラッグすれば、許可なしでしまえます。\n\n" : "許可なしで出せるのは、最後にしまったものだけです。\n\n"
             if ask, await askAccess(title, hint) { await move(entry, to: spot, ask: false) }
-        case .noRoom: uncast(); tell("メニューバーに空きがありません", "ほかのアイコンを先にしまうと、「\(entry.name)」を出せます。")
-        case .unnamed: uncast(); tell("「\(entry.name)」はまだ動かせません", "macOS の並び順に、まだ載っていないアイコンです。「⌄」を右クリックして「macOS標準の表示で広げる」を選ぶと、本物を直接使えます。")
-        case .failed: uncast(); tell("「\(entry.name)」を動かせませんでした", "並びは元のままです。少し待ってから、もう一度動かしてください。")
+        case .noRoom: tell("メニューバーに空きがありません", "ほかのアイコンを先にしまうと、「\(entry.name)」を出せます。")
+        case .unnamed: tell("「\(entry.name)」はまだ動かせません", "macOS の並び順に、まだ載っていないアイコンです。「«」を右クリックして「macOS標準の表示で広げる」を選ぶと、本物を直接使えます。")
+        case .failed: tell("「\(entry.name)」を動かせませんでした", "並びは元のままです。少し待ってから、もう一度動かしてください。")
         }
     }
     private func tell(_ title: String, _ text: String) {

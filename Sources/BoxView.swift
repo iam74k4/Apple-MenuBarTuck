@@ -21,7 +21,7 @@ struct BoxView: View {
             .padding(9)
             .fixedSize()
             .glassEffect(.regular, in: .rect(cornerRadius: 21))   // 中の角丸 12 ＋ 余白 9
-            .scaleEffect(selection.shown || still ? 1 : 0.88, anchor: .top)   // 「⌄」から出てきて、「⌄」へ戻る
+            .scaleEffect(selection.shown || still ? 1 : 0.88, anchor: .top)   // 「«」から出てきて、「«」へ戻る
             .opacity(selection.shown ? 1 : 0)
             .padding(Self.shadow)
     }
@@ -34,7 +34,7 @@ struct BoxView: View {
                 Button("許可の画面を開く", action: grant).buttonStyle(.glassProminent)
             }.padding(8)
         } else if shelf.entries.isEmpty {
-            note("しまったアイコンはありません。\n⌘を押しながら、メニューバーのアイコンを「⌄」へドラッグします。", width: 250).padding(8)
+            note("しまったアイコンはありません。\n⌘を押しながら、メニューバーのアイコンを「«」へドラッグします。", width: 250).padding(8)
         } else {
             VStack(spacing: 8) {
                 let columns = Layout.columns(for: shelf.entries.count)

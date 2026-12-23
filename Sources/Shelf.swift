@@ -18,11 +18,8 @@ final class Shelf {
     @ObservationIgnored var onClick: (Bool) -> Void = { _ in }
     /// 写しのメニューを出す場所
     @ObservationIgnored var menuPoint: () -> NSPoint = { NSEvent.mouseLocation }
-    /// メニューバーそのものが隠れたり、出てきたりしたとき
-    @ObservationIgnored var onBarShown: (Bool) -> Void = { _ in }
-    /// 押したアイコンを「⌄」の隣へ出すとき、戻すとき（その幅）、動き終えたとき
-    enum Slide { case out, back(CGFloat), done }
-    @ObservationIgnored var onSlide: (Slide) -> Void = { _ in }
+    /// メニューバーそのものが隠れたとき
+    @ObservationIgnored var onBarHidden: () -> Void = {}
 
     @ObservationIgnored private var divider: NSStatusItem!
     @ObservationIgnored private(set) var busy = false
@@ -80,7 +77,7 @@ final class Shelf {
     /// しまうものがなく「«」も出ていないときだけ、区切り自身がボタンになる。
     private func showOwnButton(_ show: Bool) {
         guard show != (divider.button?.image != nil) else { return }
-        divider.button?.image = show ? Mark.image() : nil
+        divider.button?.image = show ? NSImage(systemSymbolName: "chevron.backward.2", accessibilityDescription: nil) : nil   // 標準の「«」と同じ記号
         divider.button?.setAccessibilityLabel(show ? "しまったアイコンを表示" : nil)
         divider.length = show ? Layout.ownButton : Layout.thin
     }
@@ -92,7 +89,7 @@ final class Shelf {
     func track() {
         guard !busy, !looking else { return }
         let shown = MenuBar.isShown()
-        if shown != barShown { barShown = shown; missed = 0; onBarShown(shown) }
+        if shown != barShown { barShown = shown; missed = 0; if !shown { onBarHidden() } }
         guard shown else {
             // 隠れている間は触らない。上の端にポインタが来たら出てくるところなので、細かく見る
             if NSEvent.mouseLocation.y > (NSScreen.screens.first?.frame.maxY ?? 0) - 60 {
@@ -208,7 +205,7 @@ final class Shelf {
         divider.length = Layout.thin
         return false
     }
-    /// 並びを書き換えたときは、「«」が動いた知らせが来ない。「⌄」が遅れないように、見に行って追いかける。
+    /// 並びを書き換えたときは、「«」が動いた知らせが来ない。ボタンが遅れないように、見に行って追いかける。
     private func chase() {
         guard let now = MenuBar.overflowFrame() ?? MenuBar.overflowFrame(expanded: true), now != chased else { return }
         chased = now
@@ -253,7 +250,7 @@ final class Shelf {
         }
     }
 
-    /// 「«」を押して、しまったものを左に出す。「»」は「«」と同じ場所に出るので、「⌄」で隠れたままになる。
+    /// 「«」を押して、しまったものを左に出す。「»」は「«」と同じ場所に出る。
     /// 畳まれたアイコンは読むことも押すこともできないので、使う一瞬だけ広げる。
     private func expand() async -> Bool {
         for _ in 0..<3 {
@@ -280,6 +277,7 @@ final class Shelf {
     /// fresh にすると、絵も撮り直す。
     func rescan(fresh: Bool = false) async {
         refreshPermissions()
+        while MenuBar.isAway { try? await Task.sleep(for: .seconds(1)) }
         guard trusted, await begin() else { return }
         if fresh { glyphs = [:]; spilled = []; unnamed = [] }
         liftSystemIcons()
@@ -311,6 +309,7 @@ final class Shelf {
         if canSeeIcons, found.contains(where: { glyphs[$0.id] == nil }) || entries.isEmpty || !lost.isEmpty {
             found = await shootGlyphs() ?? found
         }
+        guard !MenuBar.isAway else { return }   // 途中でロックされた
         let complete = !isShort() || !isWide
         // 並びきらなかったものは、前に見つけたまま残す
         let kept = fresh ? [] : entries.filter { old in !found.contains { $0.id == old.id }
@@ -356,7 +355,7 @@ final class Shelf {
         glyphs.merge(MenuBar.glyphs(from: shots)) { $1 }
         return shots.map(\.items).max { $0.count < $1.count }
     }
-    /// 音量や画面共有の印など、macOS のアイコンは箱に出せない。「⌄」の左に入っていたら、いつも見える右側へ移す。
+    /// 音量や画面共有の印など、macOS のアイコンは箱に出せない。「«」の左に入っていたら、いつも見える右側へ移す。
     private func liftSystemIcons() {
         guard let old = BarOrder.table() else { return }
         let (table, own) = withDivider(old), base = table[own] ?? 0
@@ -393,8 +392,8 @@ final class Shelf {
 
     // MARK: 押す
 
-    /// 並び順を書き換えられるなら、そのアイコンだけを「⌄」の隣へ出し、本物を押して、閉じたら戻す。
-    /// できないとき（許可がない、空きがない）は、メニューの写しを「⌄」の下に出すか、広げて本物を押す。
+    /// 並び順を書き換えられるなら、そのアイコンだけを「«」の隣へ出し、本物を押して、閉じたら戻す。
+    /// できないとき（許可がない、空きがない）は、メニューの写しを「«」の下に出すか、広げて本物を押す。
     /// willShow は、メニューや窓を出す直前に呼ぶ。
     func press(_ entry: Entry, right: Bool = false, willShow: () -> Void) async {
         guard pressing == nil else { return }
@@ -438,21 +437,18 @@ final class Shelf {
         let (table, own) = withDivider(old), full = Layout.hidingLength(edge: edge, leftLimit: leftLimit)
         let keys = BarOrder.keys(of: entry.id, pid: entry.pid, in: table), guessed = keys.filter { table[$0] == nil }
         guard isWide, !unnamed.contains(entry.id), let new = Layout.place(keys, beside: own, left: false, in: table) else { return .failed }
-        onSlide(.out)
-        defer { onSlide(.done) }
         guard BarOrder.write(new) else { return .failed }
         try? await Task.sleep(for: .milliseconds(60))
         divider.length = full - Layout.room(width: entry.width)
         let item = await arrive(entry) { $0.midX > (MenuBar.overflowFrame()?.maxX ?? .infinity) }
-        onSlide(.done)
         var pressed = false
         if let item {
             willShow()
             pressed = await clickAndWait(item, right: right)
         }
         let width = MenuBar.item(id: entry.id, pid: entry.pid)?.frame.width ?? 0   // メニューで終了したときなどは、もういない
-        onSlide(.back(max(width, entry.width)))
         divider.length = Layout.hidingLength(edge: edge, leftLimit: leftLimit) + width
+        try? await Task.sleep(for: .milliseconds(50))   // 幅が先（reorder と同じ）
         _ = BarOrder.write(inOrder(Layout.putBack(keys, as: table, in: BarOrder.table() ?? table), own), removing: guessed)
         await takeEffect()
         _ = await hide()
@@ -570,8 +566,11 @@ final class Shelf {
         let full = Layout.hidingLength(edge: edge, leftLimit: leftLimit)
         let keys = BarOrder.keys(of: entry.id, pid: entry.pid, in: table), guessed = keys.filter { table[$0] == nil }
         guard let new = Layout.place(keys, beside: anchor, left: spot == .box, in: table) else { return .failed }
-        // 区切りの幅は、アイコンの分だけ先に変えておく。あとで直すと、ほかのアイコンが飛び出したり、揺れたりする
-        if spot == .box, !wasHidden, isWide { divider.length = full + group.reduce(0) { $0 + $1.frame.width } }
+        // 区切りの幅は、アイコンの分だけ先に変えておく。並びのほうが先に変わると、空いたところへ「«」がいったん飛び出す
+        if spot == .box, !wasHidden, isWide {
+            divider.length = full + (group.isEmpty ? entry.width : group.reduce(0) { $0 + $1.frame.width })
+            try? await Task.sleep(for: .milliseconds(50))
+        }
         guard BarOrder.write(new) else { divider.length = length; return .failed }
         if spot != .box, wasHidden, isWide {
             try? await Task.sleep(for: .milliseconds(60))
@@ -579,7 +578,7 @@ final class Shelf {
         }
         entries.removeAll { $0.id.hasPrefix(app) }
         if spot == .box {
-            glyphs[entry.id] = entry.glyph
+            if entry.glyph?.isTemplate == true { glyphs[entry.id] = entry.glyph }   // アプリのロゴは仮の絵なので、覚えない
             entries += group.isEmpty ? [entry] : group.map(self.entry)
         }
         spilled.remove(entry.id)
@@ -627,14 +626,24 @@ final class Shelf {
         entries.sort { ids.firstIndex(of: $0.id)! < ids.firstIndex(of: $1.id)! }
     }
 
-    /// 前にしまっていたものが「⌄」のすぐ右に出ていたら、しまい直す。
+    /// 前にしまっていたものが「«」のすぐ右に出ていたら、しまい直す。
     /// アプリを閉じている間にアイコンを並べ替えると、区切りの場所がずれることがあるため。開いた直後に一度だけ見る。
     private func tuckBack() async {
         let saved = UserDefaults.standard.stringArray(forKey: "hidden") ?? []
         if !healed, !entries.isEmpty {
             healed = true
+            var tucked = false
             for _ in 0..<8 {
-                guard let item = shown().first, saved.contains(item.id), await tuck(entry(item)) else { break }
+                guard let item = shown().first, saved.contains(item.id) else { break }
+                var entry = entry(item)
+                if let glyph = await MenuBar.glyph(of: item) { entry.glyph = glyph }   // しまうと撮れないので、先に撮る
+                guard await tuck(entry) else { break }
+                tucked = true
+            }
+            if tucked {   // 箱の順番も、前と同じにする
+                func place(_ entry: Entry) -> Int { saved.firstIndex(of: entry.id) ?? saved.count }
+                entries.sort { place($0) < place($1) }
+                if let old = BarOrder.table() { _ = BarOrder.write(withDivider(old).table) }
             }
         }
         remember()
@@ -654,7 +663,7 @@ final class Shelf {
         set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "steps") }
     }
 
-    /// 「⌄」のすぐ右にあるアイコンなら、区切りをその右へ移すだけでしまえる。
+    /// 「«」のすぐ右にあるアイコンなら、区切りをその右へ移すだけでしまえる。
     /// 「置きたい位置」の数字は画面の座標と一致しないので、細い区切りをもう1つ置いて、ちょうどよい数字を探す。
     private func slideIn(_ entry: Entry) async -> Bool {
         let d = UserDefaults.standard, oldName = divider.autosaveName as String, oldPosition = d.double(forKey: Self.key(oldName))
@@ -678,7 +687,7 @@ final class Shelf {
         makeDivider(name, position: d.double(forKey: Self.key(name)), using: probe)
         steps.append(Step(id: entry.id, name: oldName, position: oldPosition))
         entries.append(entry)
-        glyphs[entry.id] = entry.glyph
+        if entry.glyph?.isTemplate == true { glyphs[entry.id] = entry.glyph }   // アプリのロゴは仮の絵なので、覚えない
         _ = await hide()
         NSStatusBar.system.removeStatusItem(old)
         remember()

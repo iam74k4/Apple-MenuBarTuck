@@ -95,9 +95,14 @@ enum MenuBar {
         }.value
     }
 
+    /// 画面のロック中か、消えている間。「«」の場所を聞いても答えが返らないので、しまったものがないように見えてしまう。
+    static var isAway: Bool {
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        return session?["CGSSessionScreenIsLocked"] as? Bool == true || session?[kCGSessionOnConsoleKey] as? Bool == false || CGDisplayIsAsleep(CGMainDisplayID()) != 0
+    }
     /// メニューバーが画面に出ているか。全画面の動画や「自動的に隠す」では、本体の窓が画面の外へ出る。
     static func isShown() -> Bool {
-        windows().contains { $0.layer == Int(CGWindowLevelForKey(.mainMenuWindow)) && $0.owner == "Window Server" && $0.frame.minY >= 0 }
+        !isAway && windows().contains { $0.layer == Int(CGWindowLevelForKey(.mainMenuWindow)) && $0.owner == "Window Server" && $0.frame.minY >= 0 }
     }
     /// 前面のアプリのメニューの右端。
     static func menusEnd() -> CGFloat {
@@ -190,19 +195,18 @@ enum MenuBar {
     }
 
     /// 今見えているアイコン1つの絵。しまった直後の箱の中に使う。
-    static func ink(of item: BarItem) async -> Ink? {
+    static func glyph(of item: BarItem) async -> NSImage? {
         let area = item.frame.insetBy(dx: -4, dy: 0)
         guard let image = await capture(area) else { return nil }
-        return inks(from: [Shot(items: [item], image: image, area: area)])[item.id]
+        return glyphs(from: [Shot(items: [item], image: image, area: area)])[item.id]
     }
 
-    /// メニューバーに重なる窓（自分の背景の絵や、ドラッグ中の絵）を除いて撮る。
-    /// `bare` のときは、メニューバーの文字やアイコンも除いて、背景だけにする。
-    private static func capture(_ area: CGRect, bare: Bool = false) async -> CGImage? {
+    /// メニューバーに重なる窓（自分のボタンや、ドラッグ中の絵）を除いて撮る。
+    private static func capture(_ area: CGRect) async -> CGImage? {
         guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
               let display = content.displays.first(where: { $0.frame.intersects(area) }) else { return nil }
         let bar = Int(CGWindowLevelForKey(.mainMenuWindow))
-        let hidden = content.windows.filter { $0.windowLayer >= (bare ? bar : bar + 1) && $0.frame.height < 60 }
+        let hidden = content.windows.filter { $0.windowLayer > bar && $0.frame.height < 60 }
         let filter = SCContentFilter(display: display, excludingWindows: hidden)
         let config = SCStreamConfiguration(), scale = CGFloat(filter.pointPixelScale)
         config.sourceRect = area.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
@@ -212,27 +216,9 @@ enum MenuBar {
         return try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
     }
 
-    /// メニューバーの、文字もアイコンもない背景。
-    struct Backdrop {
-        let image: CGImage, area: CGRect   // 左上が原点
-
-        /// 窓の中で、背景がちょうど後ろの画面と重なる場所（左下が原点）
-        func frame(in window: CGRect, top: CGFloat) -> CGRect {
-            CGRect(x: area.minX - window.minX, y: top - area.maxY - window.minY, width: area.width, height: area.height)
-        }
-    }
-    /// 「«」のあるメニューバーの背景を、端から端まで撮る。
-    static func backdrop(around mark: CGRect) async -> Backdrop? {
-        guard let screen = NSScreen.screens.first else { return nil }
-        let area = CGRect(x: 0, y: 0, width: screen.frame.width, height: mark.maxY + 1)
-        guard let image = await capture(area, bare: true) else { return nil }
-        return Backdrop(image: image, area: area)
-    }
-
     /// 違う場所で撮ったものを重ねて、アイコンの絵だけを取り出す。
     /// 背景との差のうち小さいほうを取ると、場所ごとに違う壁紙の模様は消えて、どちらにもあるアイコンだけが残る。
-    static func glyphs(from shots: [Shot]) -> [String: NSImage] { inks(from: shots).compactMapValues(\.glyph) }
-    private static func inks(from shots: [Shot]) -> [String: Ink] {
+    static func glyphs(from shots: [Shot]) -> [String: NSImage] {
         var marks: [String: Ink] = [:]
         for shot in shots {
             let scale = CGFloat(shot.image.width) / shot.area.width
@@ -244,7 +230,7 @@ enum MenuBar {
                 marks[item.id] = marks[item.id].map { $0.common(with: ink) } ?? ink
             }
         }
-        return marks
+        return marks.compactMapValues(\.glyph)
     }
 }
 
@@ -276,9 +262,6 @@ struct Ink {
         for i in depth.indices { result.depth[i] = min(depth[i], other.depth[i]) }
         return result
     }
-
-    /// 写っている濃さの合計。縮んだり薄くなったりしている途中のものは、小さくなる。
-    var amount: Double { depth.reduce(0, +) }
 
     /// 1色の絵。何も写っていなければ nil。
     var glyph: NSImage? {

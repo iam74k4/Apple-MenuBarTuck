@@ -36,12 +36,6 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(Layout.select(0, .left, count: 7), 0)
         XCTAssertNil(Layout.select(nil, .down, count: 0))
     }
-    func testGlideMatchesMeasuredMotion() {
-        XCTAssertEqual(Layout.glide(0), 0)
-        for (time, moved) in [(0.072, 0.07), (0.139, 0.40), (0.205, 0.69), (0.305, 0.92), (0.405, 1.0)] {   // 実機で測った値
-            XCTAssertEqual(Layout.glide(time), moved, accuracy: 0.06)
-        }
-    }
 
     /// 大きいほど左。順番だけを見る。
     private func order(_ table: [String: Double]?) -> [String]? { table?.sorted { $0.value > $1.value }.map(\.key) }
@@ -67,8 +61,6 @@ final class LayoutTests: XCTestCase {
     }
 
     func testRoomFitsWideIcons() {
-        XCTAssertEqual(Layout.slot(width: 24), 38)
-        XCTAssertEqual(Layout.slot(width: 62), 62)
         XCTAssertEqual(Layout.room(width: 22), 48)
         XCTAssertEqual(Layout.room(width: 36), 48)
         XCTAssertEqual(Layout.room(width: 62), 74)   // 絵の右に数字が付くもの

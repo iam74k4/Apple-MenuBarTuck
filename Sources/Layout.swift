@@ -64,17 +64,8 @@ enum Layout {
 
     static func columns(for count: Int) -> Int { min(max(count, 1), 4) }
 
-    /// アイコンがメニューバーで使う幅。細いもの（Tailscale など）は、名乗る幅のほかに左右の余白が付く。
-    static func slot(width: CGFloat) -> CGFloat { max(width, 38) }
-
     /// 箱から出すアイコンのために空けておく幅。広すぎると、隣のアイコンまで出てしまう。
     static func room(width: CGFloat) -> CGFloat { max(width + 12, 48) }
-
-    /// macOS がアイコンを横に動かすときの進み方（0〜1）。動くという知らせからの秒数で決まる。60コマで撮って合わせた（ずれは2ポイントほど）。
-    static func glide(_ time: Double) -> CGFloat {
-        let u = max(0, time - 0.043) * 15.5
-        return 1 - (1 + u) * exp(-u)
-    }
 
     enum Move { case left, right, up, down }
     /// 矢印キーでの移動。最初の1回は、端から始める。
