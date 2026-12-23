@@ -8,16 +8,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ note: Notification) {
         fold = Fold()
         fold.menu = { [weak self] in self?.makeMenu() ?? NSMenu() }
+        // 初めて開いたときに「ログイン時に開く」をオンにする。あとで切ったら、そのままにする
+        if !UserDefaults.standard.bool(forKey: "loginItemSet"), (try? SMAppService.mainApp.register()) != nil {
+            UserDefaults.standard.set(true, forKey: "loginItemSet")
+        }
         // 位置が決まるのを待ってからしまう
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { self.fold.close() } }
     }
 
-    /// もう一度開いたら広げる（「»」を右クリックすると設定が出る）
+    /// もう一度開いたら広げる（境目の線を押すと設定が出る）
     func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool { fold.open(); return false }
 
     private func makeMenu() -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(withTitle: "⌘を押しながらドラッグして、「»」の左に置くとしまいます", action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: "⌘を押しながらドラッグして、この線の左に置くとしまいます", action: nil, keyEquivalent: "")
         menu.addItem(.separator())
         let login = menu.addItem(withTitle: "ログイン時に開く", action: #selector(toggleLogin), keyEquivalent: "")
         login.target = self

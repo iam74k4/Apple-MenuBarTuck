@@ -2,7 +2,7 @@ import CoreGraphics
 
 /// メニューバーの並びの計算。画面に触らないので、テストできる。
 enum Layout {
-    static let markLength: CGFloat = 24
+    static let markLength: CGFloat = 12
 
     /// 区切りをこの幅にすると、それより左が macOS の「«」に畳まれる。
     /// 広すぎると区切りそのものが無視されるので、ノッチまでの幅ちょうどにする。

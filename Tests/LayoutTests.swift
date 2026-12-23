@@ -4,7 +4,7 @@ import XCTest
 final class LayoutTests: XCTestCase {
     func testHidingLength() {
         XCTAssertEqual(Layout.hidingLength(edge: 1206, leftLimit: 959), 227)
-        XCTAssertEqual(Layout.hidingLength(edge: 970, leftLimit: 959), 24)
+        XCTAssertEqual(Layout.hidingLength(edge: 970, leftLimit: 959), 12)
     }
     func testExpandedWhenMovedLeftOfNotch() {
         XCTAssertTrue(Layout.isExpanded(maxX: 731, leftLimit: 959))
