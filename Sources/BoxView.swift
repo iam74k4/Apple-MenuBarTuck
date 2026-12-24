@@ -11,7 +11,6 @@ struct BoxView: View {
     let selection: Selection
     let press: (Shelf.Entry, Bool) -> Void   // true は右クリック
     let drag: (Shelf.Entry) -> Void
-    let grant: () -> Void
     let grantIcons: () -> Void
     let spread: () -> Void
     @Environment(\.accessibilityReduceMotion) private var still
@@ -27,14 +26,17 @@ struct BoxView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if !shelf.trusted {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("許可が必要です").font(.headline)
-                note("アイコンをしまって押すために「アクセシビリティ」を、同じ絵で出すために「画面収録」を使います。画面は保存も送信もしません。", width: 250)
-                Button("許可の画面を開く", action: grant).buttonStyle(.glassProminent)
-            }.padding(8)
-        } else if shelf.entries.isEmpty {
-            note("しまったアイコンはありません。\n⌘を押しながら、メニューバーのアイコンを「«」へドラッグします。", width: 250).padding(8)
+        if shelf.entries.isEmpty {
+            VStack(spacing: 10) {
+                HStack(spacing: 12) {
+                    Image(systemName: "command").font(.title3).frame(width: 34, height: 34).background(.primary.opacity(0.14), in: .rect(cornerRadius: 9))
+                    Image(systemName: "plus").font(.callout).foregroundStyle(.secondary)
+                    Image(systemName: "cloud.fill").font(.title3)
+                    Image(systemName: "arrow.right").font(.callout).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.backward.2").font(.title3).rotationEffect(.degrees(-90))
+                }.accessibilityHidden(true)
+                Text("⌘を押しながら、アイコンを\n矢印へドラッグすると、しまえます").multilineTextAlignment(.center)
+            }.padding(.horizontal, 20).padding(.vertical, 8)
         } else {
             VStack(spacing: 8) {
                 let columns = Layout.columns(for: shelf.entries.count)

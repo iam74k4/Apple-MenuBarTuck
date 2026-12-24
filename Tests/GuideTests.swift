@@ -1,0 +1,60 @@
+import XCTest
+
+@MainActor
+final class GuideTests: XCTestCase {
+    private var hasAccess = false, hasIcons = false, login = false, asked: [String] = []
+    private func make() -> Guide {
+        Guide(.init(hasAccess: { self.hasAccess }, hasIcons: { self.hasIcons }, opensAtLogin: { self.login },
+                    askAccess: { self.asked.append("access") }, askIcons: { self.asked.append("icons") }, setLogin: { self.login = $0 }))
+    }
+
+    /// 開いただけでは、何も頼まず、何もオンにしない。
+    func testOpeningAsksNothing() {
+        let guide = make()
+        XCTAssertEqual([guide.access, guide.icons], [.ask, .ask])
+        XCTAssertFalse(guide.login)
+        XCTAssertEqual(asked, [])
+    }
+
+    func testGrantsOneByOne() {
+        let guide = make()
+        guide.askAccess()
+        XCTAssertEqual([guide.access, guide.icons], [.waiting, .ask])
+        XCTAssertFalse(guide.look())
+        hasAccess = true
+        XCTAssertTrue(guide.look(), "オンになったら、案内を前に出す")
+        XCTAssertFalse(guide.look(), "前に出すのは1回だけ")
+        guide.askIcons()
+        hasIcons = true
+        XCTAssertTrue(guide.look())
+        XCTAssertEqual([guide.access, guide.icons], [.done, .done])
+        XCTAssertEqual(asked, ["access", "icons"])
+    }
+
+    /// 許可せずに戻ってきても、行き止まりにならない。
+    func testComingBackWithoutGranting() {
+        let guide = make()
+        guide.askAccess()
+        guide.back()
+        XCTAssertEqual(guide.access, .returned)
+        guide.askAccess()
+        guide.askIcons()
+        XCTAssertEqual([guide.access, guide.icons], [.returned, .waiting], "待つのは1つだけ")
+        XCTAssertEqual(asked, ["access", "access", "icons"])
+    }
+
+    /// 画面収録を許可すると macOS が開き直すので、済んだところから続ける。
+    func testResumesAfterReopening() {
+        (hasAccess, hasIcons) = (true, true)
+        let guide = make()
+        XCTAssertEqual([guide.access, guide.icons], [.done, .done])
+    }
+
+    func testLoginIsChosenByHand() {
+        let guide = make()
+        guide.setLogin(true)
+        XCTAssertTrue(guide.login && login)
+        guide.setLogin(false)
+        XCTAssertFalse(guide.login || login)
+    }
+}

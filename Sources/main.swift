@@ -1,5 +1,4 @@
 import AppKit
-import ServiceManagement
 import SwiftUI
 
 @MainActor
@@ -10,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let selection = Selection()
     private var outside: Any?
     private var isOpen = false
+    private var guide: GuideWindow?
     private var timer: Timer?, apps: NSKeyValueObservation?
     private let drag = DragLoop()
     private var listed: [Shelf.Entry] = []   // 「しまうアイコン」に並べたもの（左から）
@@ -23,7 +23,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         box.contentView = NSHostingView(rootView: BoxView(shelf: shelf, selection: selection,
             press: { [weak self] in self?.press($0, right: $1) },
             drag: { [weak self] in self?.dragOut($0) },
-            grant: { [weak self] in self?.askPermissions() },
             grantIcons: { [weak self] in self?.askScreenCapture() },
             spread: { [weak self] in self?.spreadAll() }))
         box.onKey = { [weak self] in self?.key($0) ?? false }
@@ -64,14 +63,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         timer?.tolerance = 0.1
         RunLoop.main.add(timer!, forMode: .modalPanel)
 
-        // 初めて開いたときに「ログイン時に開く」をオンにする。あとで切ったら、そのままにする
-        if !UserDefaults.standard.bool(forKey: "loginItemSet"), (try? SMAppService.mainApp.register()) != nil {
-            UserDefaults.standard.set(true, forKey: "loginItemSet")
-        }
+        // 初めて開いたときと、許可がないときは、案内から始める
+        guard shelf.trusted, UserDefaults.standard.bool(forKey: "started") else { return showGuide() }
         Task {
             try? await Task.sleep(for: .seconds(1))
             await shelf.rescan()
-            if !shelf.trusted, !isOpen { open() }   // 許可がないと何もできないので、何をすればよいかを最初に見せる
         }
     }
 
@@ -153,6 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func open() {
         shelf.refreshPermissions()
+        guard shelf.trusted else { return showGuide() }
         selection.index = nil
         selection.squeezed = shelf.isSqueezed()
         guard placeBox() else { return }
@@ -227,12 +224,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(withTitle: "アイコンを読み直す", action: #selector(rescanFresh), keyEquivalent: "").target = self
             menu.addItem(withTitle: "macOS標準の表示で広げる", action: #selector(spreadAll), keyEquivalent: "").target = self
         } else {
-            menu.addItem(withTitle: "許可の画面を開く…", action: #selector(askPermissions), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "許可の画面を開く…", action: #selector(showGuide), keyEquivalent: "").target = self
         }
         menu.addItem(.separator())
         let login = menu.addItem(withTitle: "ログイン時に開く", action: #selector(toggleLogin), keyEquivalent: "")
         login.target = self
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        login.state = Guide.System.mac.opensAtLogin() ? .on : .off
         menu.addItem(.separator())
         menu.addItem(withTitle: "MenuBarTuckを終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         menu.popUp(positioning: nil, at: NSPoint(x: buttonFrame.minX + 5, y: buttonFrame.minY - 4), in: nil)
@@ -365,27 +362,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc private func toggleLogin() {
-        do {
-            if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() } else { try SMAppService.mainApp.register() }
-        } catch { NSApp.activate(); NSAlert(error: error).runModal() }
-    }
+    @objc private func toggleLogin() { Guide.System.mac.setLogin(!Guide.System.mac.opensAtLogin()) }
 
-    // MARK: 許可
+    // MARK: 案内と許可
 
-    /// 一度断ると macOS は確認を出さないので、設定の画面も開く。許可は、開き直したあとに効く。
-    private func askScreenCapture() {
+    /// 案内は「«」の下ではなく、ウインドウで出す。メニューバーがいっぱいだと、自分のボタンも「«」に畳まれて、箱を出す場所がない。
+    @objc private func showGuide() {
         close()
-        CGRequestScreenCaptureAccess()
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") { NSWorkspace.shared.open(url) }
+        let guide = guide ?? GuideWindow(start: { [weak self] in
+            self?.guide?.close()
+            Task {   // 続けて箱を出し、しまい方を見せる
+                if self?.shelf.entries.isEmpty == true { await self?.shelf.rescan() }
+                self?.open()
+            }
+        }, closed: { [weak self] in
+            self?.guide = nil
+            self?.shelf.refreshPermissions()
+            if self?.shelf.trusted == true { UserDefaults.standard.set(true, forKey: "started") }
+        })
+        self.guide = guide
+        guide.show()
     }
 
-    @objc private func askPermissions() {
-        close()
-        AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-        CGRequestScreenCaptureAccess()
-        Task { while !AXIsProcessTrusted() { try? await Task.sleep(for: .seconds(2)) }; await shelf.rescan() }
-    }
+    private func askScreenCapture() { close(); Guide.System.mac.askIcons() }
 }
 
 /// 前面のアプリをそのままにして、矢印キーや Esc を受け取る窓。
