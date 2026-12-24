@@ -31,6 +31,10 @@ final class Shelf {
     @ObservationIgnored private var letGo = false
     @ObservationIgnored private var chased = CGRect.zero   // 最後に追いかけた「«」の場所
     @ObservationIgnored private var looking = false
+    @ObservationIgnored private var peeking = false
+    @ObservationIgnored private(set) var hasRead = false   // 開いてから、一度は読んだか
+    @ObservationIgnored private var first: Task<Void, Never>?
+    @ObservationIgnored private var aside: [String]?       // 標準の「»」が開かれたとき、右に出ていたもの
     @ObservationIgnored private var healed = false   // しまい直しを見たか
     @ObservationIgnored private var lastFix = Date.distantPast
     @ObservationIgnored private var fixes = 0
@@ -42,7 +46,9 @@ final class Shelf {
     init() {
         let d = UserDefaults.standard
         let name = d.string(forKey: "divider") ?? "divider"
-        makeDivider(name, position: d.object(forKey: Self.key(name)) as? Double ?? 378)
+        // 前と違う場所から開くと（新しい版への入れ替えなど）、macOS は並び順の表ではなく、設定の数字で場所を決める。古い数字だと、隣のアイコンまでしまわれる
+        let now = BarOrder.table()?[BarOrder.key(Bundle.main.bundleIdentifier ?? "", name)]
+        makeDivider(name, position: now ?? d.object(forKey: Self.key(name)) as? Double ?? 378)
     }
 
     // MARK: 区切り
@@ -92,8 +98,9 @@ final class Shelf {
         if shown != barShown { barShown = shown; missed = 0; if !shown { onBarHidden() } }
         guard shown else {
             // 隠れている間は触らない。上の端にポインタが来たら出てくるところなので、細かく見る
-            if NSEvent.mouseLocation.y > (NSScreen.screens.first?.frame.maxY ?? 0) - 60 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { MainActor.assumeIsolated { self.track() } }
+            if !peeking, NSEvent.mouseLocation.y > (NSScreen.screens.first?.frame.maxY ?? 0) - 60 {
+                peeking = true   // 重ねて頼むと、見に行く回数が増え続ける
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { MainActor.assumeIsolated { self.peeking = false; self.track() } }
             }
             return
         }
@@ -112,6 +119,7 @@ final class Shelf {
             learnOrder()
             let since = spread ?? Date()
             spread = since
+            aside = aside ?? shown().map(\.id)
             if Date().timeIntervalSince(since) > 30, !NSWorkspace.shared.isVoiceOverEnabled, !MenuBar.isBusy() { Task { await fold() } }
             return
         }
@@ -129,9 +137,9 @@ final class Shelf {
             guard Date().timeIntervalSince(lastFix) > 8 * pow(2, Double(min(fixes, 6))), !MenuBar.isBusy() else { return }
             lastFix = Date()
             fixes += 1
-            Task { await rescan() }
-        } else if let mark, isWide, !isBeside(mark.frame), !MenuBar.isBusy() {
-            Task { await fold() }   // 右側のアイコンが減って、幅が足りなくなった
+            Task { hasRead ? await rescan() : await ready() }
+        } else if let mark, isWide, !isBeside(mark.frame) || aside != nil, !MenuBar.isBusy() {
+            Task { await fold() }   // 右側のアイコンが減って幅が足りなくなったか、標準の「»」が閉じられた
         }
     }
     var isSpread: Bool { spread != nil }
@@ -139,9 +147,17 @@ final class Shelf {
     /// 標準の「»」を閉じて、幅を合わせ直す。
     func fold() async {
         guard await begin() else { return }
-        _ = await hide(patience: 2)
+        let tucked = await hide(patience: 2)
         spread = nil
+        var isShort = false
+        if tucked, let aside {   // 広げている間に⌘ドラッグで出し入れされていたら、箱を合わせる
+            let now = Set(shown().map(\.id))
+            entries.removeAll { now.contains($0.id) }
+            isShort = aside.contains { id in !now.contains(id) && !entries.contains { $0.id == id } && Self.isRunning(id) }
+        }
+        aside = nil
         end()
+        if isShort { await rescan() }
     }
     /// 標準の「«」を開いて、畳まれているものを全部左に出す。
     func spreadAll() async {
@@ -174,8 +190,9 @@ final class Shelf {
     /// しまっているものを覚える。今は開いていないアプリの分も、そのまま残す。
     private func remember() {
         let d = UserDefaults.standard
-        let closed = (d.stringArray(forKey: "hidden") ?? []).filter { !Self.isRunning($0) }
-        d.set(entries.map(\.id) + lost + closed, forKey: "hidden")   // 見つからないものは、3回探すまでは忘れない
+        let old = d.stringArray(forKey: "hidden") ?? []
+        // 見つからないものは、3回探すまでは忘れない。後ろに足すと、途中で終わったときに、次に開いたときの並びが変わる
+        d.set(Layout.fill(entries.map(\.id), with: old.filter { lost.contains($0) || !Self.isRunning($0) }, as: old), forKey: "hidden")
     }
 
     // MARK: しまう・広げる
@@ -285,21 +302,34 @@ final class Shelf {
             if await expand() { await read(fresh: fresh) }
             await collapse()
             _ = await hide()
-        } else if MenuBar.isShown(), !MenuBar.isBusy(), MenuBar.overflowFrame() == nil, hiddenItems().isEmpty { entries = [] }   // 読めなかっただけなら、消さない
+        } else if MenuBar.isShown(), !MenuBar.isBusy(), MenuBar.overflowFrame() == nil, hiddenItems().isEmpty { (entries, lost) = ([], missing(from: [])) }   // 読めなかっただけなら、消さない
         await tuckBack()
+        (hasRead, aside) = (true, nil)
         end()
         // 起動した直後などは、読み取りが空になったり、足りなかったりすることがある
         guard entries.isEmpty || !lost.isEmpty, retries < 3 else { (retries, lost) = (0, []); return remember() }
         retries += 1
-        repeat { try? await Task.sleep(for: .seconds(3)) } while MenuBar.isBusy()
-        await rescan()
+        Task {   // 読み終わりを待っている人は、待たせない
+            repeat { try? await Task.sleep(for: .seconds(3)) } while MenuBar.isBusy()
+            await rescan()
+        }
+    }
+    /// 開いてから最初の読み取りが済むまで待つ。何か所から呼ばれても、読むのは1回だけ（5秒ほどかかり、その間はアイコンの列が見える）。
+    func ready() async {
+        guard !hasRead else { return }
+        let reading = first ?? Task { await rescan() }
+        first = reading
+        await reading.value
+        first = nil
     }
 
     private func read(fresh: Bool) async {
         var found = await steadyItems()
         // 数が多いと、左端は並びきらずに隠れる。新しいアプリは左端に付くので、探しているものがあれば、区切りを縮めて場所を空ける
         func isShort() -> Bool { let ids = Set(found.map(\.id)); return entries.contains { !ids.contains($0.id) } }
-        if isShort(), NSWorkspace.shared.runningApplications.contains(where: isUnknown) {
+        // 初めて読むときも、同じように左端まで見る（絵を撮るときは、そこで縮める）
+        let isNew = entries.isEmpty || !missing(from: found).isEmpty
+        if isNew && !canSeeIcons || isShort() && NSWorkspace.shared.runningApplications.contains(where: isUnknown) {
             divider.length = Layout.thin
             await settle()
             onButtonMoved(MenuBar.overflowFrame(expanded: true))
@@ -353,7 +383,7 @@ final class Shelf {
         onButtonMoved(MenuBar.overflowFrame(expanded: true))
         if let shot = await MenuBar.shoot({ self.hiddenItems() }) { shots.append(shot) }
         glyphs.merge(MenuBar.glyphs(from: shots)) { $1 }
-        return shots.map(\.items).max { $0.count < $1.count }
+        return (shots.map(\.items) + [hiddenItems()]).max { $0.count < $1.count }   // 撮れなくても、見つけたものは使う
     }
     /// 音量や画面共有の印など、macOS のアイコンは箱に出せない。「«」の左に入っていたら、いつも見える右側へ移す。
     private func liftSystemIcons() {
@@ -416,7 +446,7 @@ final class Shelf {
         }
         willShow()
         if let rows {
-            if let row = MenuMirror.choose(rows, at: menuPoint()), await expand(), let icon = await icon(of: entry) {
+            if let row = await MenuMirror.choose(rows, at: menuPoint()), await expand(), let icon = await icon(of: entry) {
                 await MenuMirror.press(row, in: icon)
                 try? await Task.sleep(for: .milliseconds(150))
             }
@@ -558,7 +588,7 @@ final class Shelf {
         let (table, own) = withDivider(old)
         var anchor = own
         if case .bar(let after?) = spot, let item = MenuBar.items().first(where: { $0.id == after }) {
-            anchor = BarOrder.keys(of: after, pid: item.pid, in: table).min { table[$0]! < table[$1]! } ?? own
+            anchor = BarOrder.keys(of: after, pid: item.pid, in: table).filter { table[$0] != nil }.min { table[$0]! < table[$1]! } ?? own
         }
         // アイコンを2つ以上出しているアプリは、まとめて動く
         let app = entry.id.prefix { $0 != "#" } + "#", wasHidden = entries.contains { $0.id == entry.id }, group = shown().filter { $0.id.hasPrefix(app) }

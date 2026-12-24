@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var buttonView: ButtonView? { button.contentView as? ButtonView }
 
     func applicationDidFinishLaunching(_ note: Notification) {
+        replaceOthers()
         shelf = Shelf()
         box = BoxPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         dress(box, level: .popUpMenu)
@@ -47,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         workspace.addObserver(self, selector: #selector(close), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(close), name: NSWindow.didResignKeyNotification, object: box)
+        NotificationCenter.default.addObserver(self, selector: #selector(boxResized), name: NSWindow.didResizeNotification, object: box)
         NotificationCenter.default.addObserver(self, selector: #selector(screenChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         // メニューバーのアイコンを⌘ドラッグし始めたら、「«」にしまえるようにする
         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
@@ -67,12 +69,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard shelf.trusted, UserDefaults.standard.bool(forKey: "started") else { return showGuide() }
         Task {
             try? await Task.sleep(for: .seconds(1))
-            await shelf.rescan()
+            await shelf.ready()
         }
     }
 
-    /// もう一度開いたら、箱を出す。
-    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool { open(); return false }
+    /// 別の場所に置いた写し（ダウンロードした新しい版など）が動いていたら、あとから開いたこちらに替わる。2つ動くと、並びを取り合う。
+    private func replaceOthers() {
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").filter { $0 != .current }
+        others.forEach { $0.terminate() }
+        for _ in 0..<40 where others.contains(where: { !$0.isTerminated }) { RunLoop.current.run(until: Date() + 0.05) }
+        others.filter { !$0.isTerminated }.forEach { $0.forceTerminate() }   // 確認の窓を出したままだと、終わってくれない
+    }
+
+    /// もう一度開いたら、箱を出す。案内の途中なら、案内を前に出す。
+    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool { guide == nil ? open() : showGuide(); return false }
 
     private func dress(_ panel: NSPanel, level: NSWindow.Level) {
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = false
@@ -101,7 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc private func rescanNow() {
         // 箱やメニューを使っている間は、待つ
-        if isOpen || drag.running || shelf.isSpread || !shelf.barShown || MenuBar.isBusy() { rescanSoon() } else { Task { await shelf.rescan() } }
+        if isOpen || drag.running || shelf.busy || shelf.isSpread || !shelf.barShown || MenuBar.isBusy() { rescanSoon() } else { Task { await shelf.rescan() } }
     }
 
     // MARK: ボタン
@@ -150,6 +160,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func open() {
         shelf.refreshPermissions()
         guard shelf.trusted else { return showGuide() }
+        guard shelf.hasRead else { Task { await shelf.ready(); showBox() }; return }   // 読む前に押されたら、空の箱を見せずに待つ
+        showBox()
+    }
+    private func showBox() {
+        guard !isOpen else { return }
+        shelf.prune()
         selection.index = nil
         selection.squeezed = shelf.isSqueezed()
         guard placeBox() else { return }
@@ -172,6 +188,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    /// 開いている間に中身が増えたり減ったりしたら、「«」の下にそろえ直す。
+    @objc private func boxResized() { if isOpen, shelf.pressing == nil { placeBox() } }
+
     @objc private func close() {
         guard isOpen else { return }
         isOpen = false
@@ -187,7 +206,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard shelf.pressing == nil else { return }
         let right = right || NSEvent.modifierFlags.contains(.control)
         buttonView?.vanish()   // 押したアイコンが出てくる間、「«」は横へ動く
-        Task { await shelf.press(entry, right: right) { close() } }
+        Task {
+            await shelf.press(entry, right: right) { close() }
+            if isOpen { buttonView?.open = true; placeBox() }   // 押せずに終わったときは、箱が開いたまま残る
+        }
     }
     private func pressSelected(right: Bool) {
         if let index = selection.index, shelf.entries.indices.contains(index) { press(shelf.entries[index], right: right) }
@@ -232,7 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         login.state = Guide.System.mac.opensAtLogin() ? .on : .off
         menu.addItem(.separator())
         menu.addItem(withTitle: "MenuBarTuckを終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
-        menu.popUp(positioning: nil, at: NSPoint(x: buttonFrame.minX + 5, y: buttonFrame.minY - 4), in: nil)
+        Task { await MenuMirror.popUp(menu, at: NSPoint(x: buttonFrame.minX + 5, y: buttonFrame.minY - 4)) }
     }
 
     @objc private func allowMoving() { _ = askAccessNow("どのアイコンも出し入れするには、許可が必要です") }
@@ -371,10 +393,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         close()
         let guide = guide ?? GuideWindow(start: { [weak self] in
             self?.guide?.close()
-            Task {   // 続けて箱を出し、しまい方を見せる
-                if self?.shelf.entries.isEmpty == true { await self?.shelf.rescan() }
-                self?.open()
-            }
+            self?.open()   // 続けて箱を出し、しまい方を見せる
         }, closed: { [weak self] in
             self?.guide = nil
             self?.shelf.refreshPermissions()

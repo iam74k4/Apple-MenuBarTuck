@@ -57,6 +57,16 @@ enum Layout {
         return result
     }
 
+    /// now に、いま見つからない gone を、前の並び old での場所（すぐ左にいたものの次）に差し込む。
+    static func fill(_ now: [String], with gone: [String], as old: [String]) -> [String] {
+        var result = now
+        for id in gone where !result.contains(id) {
+            let left = old.prefix { $0 != id }.last { result.contains($0) }
+            result.insert(id, at: left.flatMap(result.firstIndex).map { $0 + 1 } ?? 0)
+        }
+        return result
+    }
+
     /// 箱の左端。ボタンの真下に中央をそろえ、画面からはみ出さない。
     static func panelX(buttonMidX: CGFloat, width: CGFloat, screen: ClosedRange<CGFloat>) -> CGFloat {
         min(max(buttonMidX - width / 2, screen.lowerBound + 8), screen.upperBound - width - 8)

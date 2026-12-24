@@ -106,8 +106,10 @@ enum MenuBar {
     }
     /// 前面のアプリのメニューの右端。
     static func menusEnd() -> CGFloat {
-        guard let app = NSWorkspace.shared.menuBarOwningApplication, let bar = copy(AXUIElementCreateApplication(app.processIdentifier), kAXMenuBarAttribute),
-              CFGetTypeID(bar) == AXUIElementGetTypeID() else { return 0 }
+        guard let app = NSWorkspace.shared.menuBarOwningApplication else { return 0 }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.25)   // 固まっているアプリを、長く待たない
+        guard let bar = copy(root, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() else { return 0 }
         return children(bar as! AXUIElement).last.flatMap(frame)?.maxX ?? 0
     }
 
@@ -160,14 +162,18 @@ enum MenuBar {
     }
 
     /// 何かを押している途中や、メニューが開いている間は、並びを動かさない（閉じてしまうため）。
-    static func isBusy() -> Bool {
-        let windows = windows()
-        return NSEvent.pressedMouseButtons != 0 || windows.contains { $0.layer == Int(CGWindowLevelForKey(.popUpMenuWindow)) } || inOverview(windows)
+    /// メニューと同じ高さに、ずっと窓を出しているアプリもある。1分たっても残っているものは、メニューとはみなさない。
+    @MainActor static func isBusy() -> Bool {
+        let windows = windows(), menus = windows.filter { $0.layer == Int(CGWindowLevelForKey(.popUpMenuWindow)) }
+        seen = Dictionary(uniqueKeysWithValues: menus.map { ($0.number, seen[$0.number] ?? Date()) })
+        return NSEvent.pressedMouseButtons != 0 || menus.contains { $0.pid == getpid() || Date().timeIntervalSince(seen[$0.number]!) < 60 } || inOverview(windows)
     }
+    @MainActor private static var seen: [Int: Date] = [:]
     /// Mission Control の途中か。メニューバーが隠れたり動いたりするので、並びを読めない。
+    /// 「デスクトップを表示」の覆い（層18）は別。メニューバーはふだんどおり使えるので、待たない。
     static func inOverview(_ windows: [Window] = windows()) -> Bool {
         let width = NSScreen.screens.first?.frame.width ?? 0
-        return windows.contains { $0.owner == "WindowManager" && $0.layer > 10 && $0.frame.width >= width }
+        return windows.contains { $0.owner == "WindowManager" && $0.layer > 10 && $0.layer != 18 && $0.frame.width >= width }
     }
 
     // MARK: 絵
@@ -185,7 +191,7 @@ enum MenuBar {
             let now = items()
             guard let first = now.first else { return nil }
             let area = now.dropFirst().reduce(first.frame) { $0.union($1.frame) }.insetBy(dx: -4, dy: 0)
-            guard let image = try? await SCScreenshotManager.captureImage(in: area) else { return nil }
+            guard let image = await soon({ try? await SCScreenshotManager.captureImage(in: area) }) else { return nil }
             let data = image.dataProvider?.data as Data?
             if data == last { return Shot(items: now, image: image, area: area) }
             last = data
@@ -195,10 +201,22 @@ enum MenuBar {
     }
 
     /// 今見えているアイコン1つの絵。しまった直後の箱の中に使う。
+    @MainActor
     static func glyph(of item: BarItem) async -> Glyph? {
         let area = item.frame.insetBy(dx: -4, dy: 0)
-        guard let image = await capture(area) else { return nil }
+        guard let image = await soon({ await capture(area) }) else { return nil }
         return glyphs(from: [Shot(items: [item], image: image, area: area)])[item.id]
+    }
+
+    /// 2秒で返ってこなければ、あきらめる。macOS が画面収録の確認の窓を出したときなど、待ち続けると何も操作できなくなる。
+    @MainActor
+    private static func soon(_ shoot: @escaping () async -> CGImage?) async -> CGImage? {
+        await withCheckedContinuation { done in
+            var waiting = true
+            func finish(_ image: CGImage?) { if waiting { waiting = false; done.resume(returning: image) } }
+            Task { finish(await shoot()) }
+            Task { try? await Task.sleep(for: .seconds(2)); finish(nil) }
+        }
     }
 
     /// メニューバーに重なる窓（自分のボタンや、ドラッグ中の絵）を除いて撮る。

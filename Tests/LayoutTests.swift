@@ -87,4 +87,13 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(order(Layout.putBack(["b"], as: old, in: renumbered)), ["a", "b", "c", "own", "d"])
         XCTAssertEqual(order(Layout.putBack(["a", "c"], as: old, in: ["b": 800, "own": 500, "a": 480, "c": 470, "d": 10])), ["a", "b", "c", "own", "d"])
     }
+
+    /// 起動直後で一部しか見つからなくても、控えの並びは変わらない。
+    func testFillKeepsOldOrder() {
+        let old = ["a", "b", "c", "d", "e"]
+        XCTAssertEqual(Layout.fill(["d", "e"], with: ["a", "b", "c"], as: old), old)
+        XCTAssertEqual(Layout.fill(["a", "e", "新"], with: ["b", "d"], as: old), ["a", "b", "d", "e", "新"])
+        XCTAssertEqual(Layout.fill([], with: ["b"], as: old), ["b"])
+        XCTAssertEqual(Layout.fill(["a"], with: ["a"], as: old), ["a"])
+    }
 }

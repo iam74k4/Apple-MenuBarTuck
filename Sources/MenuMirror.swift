@@ -81,10 +81,17 @@ enum MenuMirror {
     }
 
     /// 写しを出して、選ばれるまで待つ。
-    static func choose(_ rows: [MenuRow], at point: NSPoint) -> MenuRow? {
+    static func choose(_ rows: [MenuRow], at point: NSPoint) async -> MenuRow? {
         let picker = Picker()
-        picker.menu(rows).popUp(positioning: nil, at: point, in: nil)
+        await popUp(picker.menu(rows), at: point)
         return picker.chosen
+    }
+    /// メニューを出して、閉じるまで待つ。箱が消えきるのを先に待つ。メニューが出たあとで消えると、Esc や矢印キーが前面のアプリへ行ってしまう。
+    static func popUp(_ menu: NSMenu, at point: NSPoint) async {
+        for _ in 0..<25 where NSApp.windows.contains(where: { $0 is BoxPanel && $0.isVisible }) { try? await Task.sleep(for: .milliseconds(20)) }
+        await withCheckedContinuation { done in   // Task の中から直に出すと、閉じるまでほかの Task が止まる
+            RunLoop.main.perform { MainActor.assumeIsolated { menu.popUp(positioning: nil, at: point, in: nil); done.resume() } }
+        }
     }
 
     /// ショートカットの修飾キー。AX では「⌘なし」だけが逆向きの印になっている。

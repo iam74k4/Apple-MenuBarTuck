@@ -43,6 +43,20 @@ final class GuideTests: XCTestCase {
         XCTAssertEqual(asked, ["access", "access", "icons"])
     }
 
+    /// 確認が出なかったときも、「待っています」のまま止まらない。
+    func testStopsWaitingWhenNothingAppeared() {
+        let guide = make()
+        guide.askIcons()
+        XCTAssertFalse(guide.watch(active: true))
+        XCTAssertEqual(guide.icons, .waiting, "確認が出るまでの間は、待つ")
+        XCTAssertFalse(guide.watch(active: false, now: Date() + 60))
+        XCTAssertEqual(guide.icons, .waiting, "システム設定が前にある間は、待つ")
+        XCTAssertFalse(guide.watch(active: true, now: Date() + 5))
+        XCTAssertEqual(guide.icons, .returned)
+        hasIcons = true
+        XCTAssertTrue(guide.watch(active: false), "あとからオンになっても、案内を前に出す")
+    }
+
     /// 画面収録を許可すると macOS が開き直すので、済んだところから続ける。
     func testResumesAfterReopening() {
         (hasAccess, hasIcons) = (true, true)

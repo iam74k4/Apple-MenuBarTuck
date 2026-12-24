@@ -18,17 +18,24 @@ final class Guide {
     private(set) var icons = Grant.ask    // 画面収録。なくても始められる
     private(set) var login = false
     @ObservationIgnored private let system: System
+    @ObservationIgnored private var asked = Date.distantPast
 
     init(_ system: System) { self.system = system; look() }
 
-    /// 今の許可を見る。待っていたものが許可されたら true
+    /// 今の許可を見る。新しく許可されたら true
     @discardableResult
     func look() -> Bool {
         let before = (access, icons)
         if system.hasAccess() { access = .done } else if access == .done { access = .ask }
         if system.hasIcons() { icons = .done } else if icons == .done { icons = .ask }
         login = system.opensAtLogin()
-        return before.0 == .waiting && access == .done || before.1 == .waiting && icons == .done
+        return before.0 != .done && access == .done || before.1 != .done && icons == .done
+    }
+    /// 頼んだのに、こちらが前面のままなら、確認が出なかったか、断られている。待つのをやめて、もう一度頼めるようにする。
+    func watch(active: Bool, now: Date = Date()) -> Bool {
+        let granted = look()
+        if active, now.timeIntervalSince(asked) > 4 { back() }
+        return granted
     }
     /// システム設定などから戻ってきたら、まだのものは、もう一度頼めるようにする。
     func back() {
@@ -38,12 +45,12 @@ final class Guide {
     }
     func askAccess() {
         if icons == .waiting { icons = .returned }
-        access = .waiting
+        (access, asked) = (.waiting, Date())
         system.askAccess()
     }
     func askIcons() {
         if access == .waiting { access = .returned }
-        icons = .waiting
+        (icons, asked) = (.waiting, Date())
         system.askIcons()
     }
     func setLogin(_ on: Bool) { system.setLogin(on); look() }
@@ -64,7 +71,9 @@ extension Guide.System {
         },
         setLogin: { on in
             do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
-            catch { NSApp.activate(); NSAlert(error: error).runModal() }
+            catch { if SMAppService.mainApp.status != .requiresApproval { NSApp.activate(); NSAlert(error: error).runModal() } }
+            // システム設定で切られていると、そこでしかオンに戻せない
+            if on, SMAppService.mainApp.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
         })
 
     /// 初めてなら、macOS の確認に「システム設定を開く」が付いている。2回目からは確認が出ないことがあるので、直に開く。
@@ -174,7 +183,7 @@ final class GuideWindow: NSObject, NSWindowDelegate {
         window.delegate = self
         NotificationCenter.default.addObserver(self, selector: #selector(back), name: NSApplication.didBecomeActiveNotification, object: nil)
         timer = .scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { if self?.guide.look() == true { self?.show() } }   // オンになったら、続きを前に出す
+            MainActor.assumeIsolated { if self?.guide.watch(active: NSApp.isActive) == true { self?.show() } }   // オンになったら、続きを前に出す
         }
     }
 
