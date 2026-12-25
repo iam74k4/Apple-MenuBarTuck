@@ -5,9 +5,16 @@ struct Glyph {
     let base: NSImage
     var color: NSImage?
 
-    /// base を1色で塗って、1枚にしたもの。
+    /// 箱の中での大きさ。メニューバーから撮った絵はそのまま、アプリのロゴや幅広のものは 22pt に収める。
+    var size: CGSize {
+        if base.isTemplate, base.size.width <= Layout.cell { return base.size }
+        let scale = 22 / max(base.size.width, base.size.height, 1)
+        return CGSize(width: base.size.width * scale, height: base.size.height * scale)
+    }
+
+    /// base を1色で塗って、1枚にしたもの。大きさは、箱の中と同じ。
     func image(tint: NSColor) -> NSImage {
-        NSImage(size: base.size, flipped: false) { area in
+        NSImage(size: size, flipped: false) { area in
             base.draw(in: area)
             if base.isTemplate { tint.set(); area.fill(using: .sourceAtop) }
             color?.draw(in: area)

@@ -21,8 +21,9 @@ final class DragLoop {
         line.contentView = bar
     }
 
-    /// find は、その場所で離したらどこに入るか。over は、行き先が変わるたびに呼ぶ。
-    func start(from: NSPoint, image: NSImage?, tint: NSColor, find: @escaping (NSPoint) -> Target?, over: @escaping (Shelf.Spot?) -> Void, drop: @escaping (Shelf.Spot) -> Void) {
+    /// find は、その場所で離したらどこに入るか。over は、行き先が変わるたびに呼ぶ。tap は、動かさないまま離したとき。
+    func start(from: NSPoint, image: NSImage?, tint: NSColor, find: @escaping (NSPoint) -> Target?, over: @escaping (Shelf.Spot?) -> Void,
+               tap: @escaping () -> Void = {}, drop: @escaping (Shelf.Spot) -> Void) {
         guard !running else { return }
         running = true
         picture.image = image
@@ -39,7 +40,7 @@ final class DragLoop {
                 guard NSEvent.pressedMouseButtons & 1 == 1 else {
                     self.stop(flyingTo: target?.line.map { NSPoint(x: $0, y: bar) } ?? from)
                     over(nil)
-                    if let target { drop(target.spot) }
+                    if let target { drop(target.spot) } else if !moved { tap() }
                     return
                 }
                 guard moved else { return }

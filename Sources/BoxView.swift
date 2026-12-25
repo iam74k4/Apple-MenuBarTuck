@@ -2,7 +2,14 @@ import SwiftUI
 
 /// 箱の中で、キーボードやポインタが指しているもの。
 @MainActor @Observable
-final class Selection { var index: Int?; var dragging: String?; var shown = false; var squeezed = false }
+final class Selection {
+    var index: Int?
+    var dragging: String?
+    var shown = false
+    var squeezed = false
+    var tip = false    // 出し入れのしかたを添える（初めて開いたとき）
+    var down = true    // メニューバーの矢印が、下を向いているか
+}
 
 struct BoxView: View {
     static let shadow: CGFloat = 24
@@ -11,7 +18,6 @@ struct BoxView: View {
     let selection: Selection
     let press: (Shelf.Entry, Bool) -> Void   // true は右クリック
     let drag: (Shelf.Entry) -> Void
-    let grantIcons: () -> Void
     let spread: () -> Void
     @Environment(\.accessibilityReduceMotion) private var still
 
@@ -33,7 +39,7 @@ struct BoxView: View {
                     Image(systemName: "plus").font(.callout).foregroundStyle(.secondary)
                     Image(systemName: "cloud.fill").font(.title3)
                     Image(systemName: "arrow.right").font(.callout).foregroundStyle(.secondary)
-                    Image(systemName: "chevron.backward.2").font(.title3).rotationEffect(.degrees(-90))
+                    Image(systemName: "chevron.backward.2").font(.title3).rotationEffect(.degrees(selection.down ? -90 : 0))   // メニューバーに見えている向き
                 }.accessibilityHidden(true)
                 Text("⌘を押しながら、アイコンを\n矢印へドラッグすると、しまえます").multilineTextAlignment(.center)
             }.padding(.horizontal, 20).padding(.vertical, 8)
@@ -52,18 +58,22 @@ struct BoxView: View {
                     Divider()
                     Button("ほかのアイコンも表示", action: spread).controlSize(.small)
                 }
-                if !shelf.canSeeIcons {
+                if selection.tip {
                     Divider()
-                    note("メニューバーと同じ絵で出すには、「画面収録」の許可が必要です。", width: 160)
-                    Button("許可する…", action: grantIcons).controlSize(.small)
+                    VStack(alignment: .leading, spacing: 6) {
+                        tip("しまう", "⌘を押しながら矢印へドラッグ")
+                        tip("出す", "箱からメニューバーへドラッグ")
+                    }
                 }
             }
         }
     }
 
-    private func note(_ text: String, width: CGFloat) -> some View {
-        Text(text).font(.callout).foregroundStyle(.secondary)
-            .frame(width: width, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+    private func tip(_ title: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).font(.callout.weight(.semibold))
+            Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }.frame(width: 172, alignment: .leading)   // 1行に収まる幅
     }
 }
 
@@ -91,13 +101,11 @@ private struct Cell: View {
 
     @ViewBuilder private var glyph: some View {
         if let glyph = entry.glyph {
-            let fits = glyph.base.isTemplate && glyph.base.size.width <= Layout.cell
             ZStack {
                 Image(nsImage: glyph.base).resizable()
                 if let color = glyph.color { Image(nsImage: color).resizable() }
             }
-            .aspectRatio(glyph.base.size, contentMode: .fit)
-            .frame(width: fits ? glyph.base.size.width : 22, height: fits ? glyph.base.size.height : 22)
+            .frame(width: glyph.size.width, height: glyph.size.height)
         } else { Image(systemName: "app.dashed") }
     }
 }

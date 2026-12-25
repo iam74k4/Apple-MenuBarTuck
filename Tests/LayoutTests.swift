@@ -32,7 +32,9 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(Layout.select(nil, .right, count: 7), 0)
         XCTAssertEqual(Layout.select(nil, .up, count: 7), 6)
         XCTAssertEqual(Layout.select(1, .down, count: 7), 5)
-        XCTAssertEqual(Layout.select(3, .down, count: 7), 3)   // 下に何もない
+        XCTAssertEqual(Layout.select(3, .down, count: 7), 6)   // 真下にないときは、下の段の端へ
+        XCTAssertEqual(Layout.select(6, .down, count: 7), 6)   // いちばん下の段
+        XCTAssertEqual(Layout.select(9, .down, count: 13), 12)
         XCTAssertEqual(Layout.select(0, .left, count: 7), 0)
         XCTAssertNil(Layout.select(nil, .down, count: 0))
     }

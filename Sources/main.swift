@@ -13,7 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var timer: Timer?, apps: NSKeyValueObservation?
     private let drag = DragLoop()
     private var listed: [Shelf.Entry] = []   // 「しまうアイコン」に並べたもの（左から）
-    private var placed = CGRect.zero, reading = false, movedAgain = false
+    private var placed = CGRect.zero, reading = false, movedAgain = false, pressing = false
     private var buttonView: ButtonView? { button.contentView as? ButtonView }
 
     func applicationDidFinishLaunching(_ note: Notification) {
@@ -24,8 +24,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         box.contentView = NSHostingView(rootView: BoxView(shelf: shelf, selection: selection,
             press: { [weak self] in self?.press($0, right: $1) },
             drag: { [weak self] in self?.dragOut($0) },
-            grantIcons: { [weak self] in self?.askScreenCapture() },
             spread: { [weak self] in self?.spreadAll() }))
+        box.allowsToolTipsWhenApplicationIsInactive = true   // 前面に出ないアプリなので、これがないと名前の吹き出しが出ない
         box.onKey = { [weak self] in self?.key($0) ?? false }
         box.onRight = { [weak self] in self?.pressSelected(right: true) }
         button = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
@@ -157,17 +157,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: 箱
 
-    private func open() {
+    /// tip は、出し入れのしかたを箱の下に添えるか（案内から初めて開いたとき）。
+    private func open(tip: Bool = false) {
         shelf.refreshPermissions()
         guard shelf.trusted else { return showGuide() }
-        guard shelf.hasRead else { Task { await shelf.ready(); showBox() }; return }   // 読む前に押されたら、空の箱を見せずに待つ
-        showBox()
+        guard shelf.hasRead else { Task { await shelf.ready(); showBox(tip: tip) }; return }   // 読む前に押されたら、空の箱を見せずに待つ
+        showBox(tip: tip)
     }
-    private func showBox() {
+    private func showBox(tip: Bool = false) {
         guard !isOpen else { return }
         shelf.prune()
         selection.index = nil
         selection.squeezed = shelf.isSqueezed()
+        selection.tip = tip
+        selection.down = button.isVisible   // 標準の「«」に重ねているときだけ、矢印は下を向く
         guard placeBox() else { return }
         isOpen = true
         box.orderFrontRegardless()
@@ -203,11 +206,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func press(_ entry: Shelf.Entry, right: Bool) {
-        guard shelf.pressing == nil else { return }
+        guard shelf.pressing == nil, !pressing else { return }
+        pressing = true   // 1回のクリックが、2か所から届くことがある（dragOut の tap）
         let right = right || NSEvent.modifierFlags.contains(.control)
         buttonView?.vanish()   // 押したアイコンが出てくる間、「«」は横へ動く
         Task {
             await shelf.press(entry, right: right) { close() }
+            pressing = false
             if isOpen { buttonView?.open = true; placeBox() }   // 押せずに終わったときは、箱が開いたまま残る
         }
     }
@@ -226,7 +231,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case 124: move = .right
         case 125: move = .down
         case 126: move = .up
-        default: return false
+        default:
+            // ほかのキーは、受け取って何もしない（そのまま流すと、押すたびに警告音が鳴る）。⌘との組み合わせは、箱を閉じる
+            if event.modifierFlags.contains(.command) { close() }
+            return true
         }
         selection.index = Layout.select(selection.index, move, count: shelf.entries.count)
         return true
@@ -242,6 +250,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(withTitle: "しまうアイコン", action: nil, keyEquivalent: "").submenu = iconMenu()
             if BarOrder.table() == nil {
                 menu.addItem(withTitle: "アイコンの出し入れを許可…", action: #selector(allowMoving), keyEquivalent: "").target = self
+            }
+            if !shelf.canSeeIcons {   // 案内で画面収録を後回しにした人が、あとから許可できるように
+                menu.addItem(withTitle: "メニューバーと同じ絵で並べる…", action: #selector(showGuide), keyEquivalent: "").target = self
             }
             menu.addItem(withTitle: "アイコンを読み直す", action: #selector(rescanFresh), keyEquivalent: "").target = self
             menu.addItem(withTitle: "macOS標準の表示で広げる", action: #selector(spreadAll), keyEquivalent: "").target = self
@@ -270,7 +281,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.informativeText = hint + "macOS が並び順を入れているフォルダを使います。次の画面ではフォルダを選んであるので、右下の「許可」を押すだけです。最初の1回だけです。"
         alert.addButton(withTitle: "次へ")
         alert.addButton(withTitle: "やめる")
-        NSApp.activate()
+        NSApp.comeFront()
+        defer { goBack() }
         guard alert.runModal() == .alertFirstButtonReturn else { return false }
         let allowed = BarOrder.askAccess()
         if allowed == false { tell("並び順を読めませんでした", "フォルダは許可されましたが、中の並び順を読めません。macOS の作りが変わった可能性があります。") }
@@ -340,13 +352,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 箱からのドラッグ。メニューバーで離すと、その場所に出す。
     private func dragOut(_ entry: Shelf.Entry) {
-        guard !drag.running, shelf.pressing == nil else { return }
-        selection.dragging = entry.id
+        guard !drag.running, shelf.pressing == nil, !pressing else { return }
         let bar = shelf.shown()
         drag.start(from: NSEvent.mouseLocation, image: entry.glyph?.image(tint: tint), tint: tint, find: { [weak self] p in
             guard let self, self.inBar(p), !self.buttonFrame.insetBy(dx: 0, dy: -8).contains(p) else { return nil }
             return self.slot(p.x, in: bar)
-        }, over: { [weak self] _ in if self?.drag.running == false { self?.selection.dragging = nil } },
+        }, over: { [weak self] _ in self?.selection.dragging = self?.drag.running == true ? entry.id : nil },   // 絵が動き出してから、箱の中を薄くする
+           tap: { [weak self] in self?.press(entry, right: false) },   // 押すときに手が少し動いただけなら、押したことにする
            drop: { [weak self] spot in self?.buttonView?.vanish(); self?.close(); Task { await self?.move(entry, to: spot) } })
     }
 
@@ -375,16 +387,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func tell(_ title: String, _ text: String) {
         RunLoop.main.perform {
             MainActor.assumeIsolated {
-                NSApp.activate()
+                NSApp.comeFront()
                 let alert = NSAlert()
                 alert.messageText = title
                 alert.informativeText = text
                 alert.runModal()
+                self.goBack()
             }
         }
     }
 
-    @objc private func toggleLogin() { Guide.System.mac.setLogin(!Guide.System.mac.opensAtLogin()) }
+    @objc private func toggleLogin() { Guide.System.mac.setLogin(!Guide.System.mac.opensAtLogin()); goBack() }
+    /// 確認の窓を閉じたら、前面を元のアプリへ返す。案内が開いている間は、案内が前面のまま。
+    private func goBack() { if guide == nil { NSApp.goBack() } }
 
     // MARK: 案内と許可
 
@@ -392,8 +407,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func showGuide() {
         close()
         let guide = guide ?? GuideWindow(start: { [weak self] in
+            let first = !UserDefaults.standard.bool(forKey: "started")
             self?.guide?.close()
-            self?.open()   // 続けて箱を出し、しまい方を見せる
+            Task {
+                // 前面が元のアプリへ返ってから、箱を出す（返る途中で出すと、箱がすぐ閉じる）
+                for _ in 0..<25 where NSApp.isActive { try? await Task.sleep(for: .milliseconds(20)) }
+                self?.open(tip: first)   // 出し入れのしかたを見せる
+            }
         }, closed: { [weak self] in
             self?.guide = nil
             self?.shelf.refreshPermissions()
@@ -402,8 +422,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.guide = guide
         guide.show()
     }
-
-    private func askScreenCapture() { close(); Guide.System.mac.askIcons() }
 }
 
 /// 前面のアプリをそのままにして、矢印キーや Esc を受け取る窓。

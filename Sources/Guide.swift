@@ -2,6 +2,22 @@ import AppKit
 import ServiceManagement
 import SwiftUI
 
+extension NSApplication {
+    private static var before: NSRunningApplication?
+
+    /// 確認や案内の窓を出すときに、前面に出る。メニューバーだけのアプリは、開いても macOS が前面にしない。
+    /// activate() だけでは、ほかのアプリが前面のままで、窓が灰色になり、Return も効かない。
+    func comeFront() {
+        if !isActive { Self.before = NSWorkspace.shared.frontmostApplication }
+        activate(ignoringOtherApps: true)
+    }
+    /// 窓を閉じたら、前面を元のアプリへ返す。返さないと、窓のないこのアプリが前面のまま残り、キーがどこにも届かない。
+    func goBack() {
+        if isActive, let before = Self.before, !before.isTerminated, before != .current { before.activate() }
+        Self.before = nil
+    }
+}
+
 /// 初めて開いたときの案内の中身。許可を1つずつ頼み、「ログイン時に開く」は先に聞く。
 @MainActor @Observable
 final class Guide {
@@ -71,7 +87,7 @@ extension Guide.System {
         },
         setLogin: { on in
             do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
-            catch { if SMAppService.mainApp.status != .requiresApproval { NSApp.activate(); NSAlert(error: error).runModal() } }
+            catch { if SMAppService.mainApp.status != .requiresApproval { NSApp.comeFront(); NSAlert(error: error).runModal() } }   // 前面を返すのは、呼んだ側
             // システム設定で切られていると、そこでしかオンに戻せない
             if on, SMAppService.mainApp.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
         })
@@ -191,7 +207,7 @@ final class GuideWindow: NSObject, NSWindowDelegate {
         if !window.isVisible { window.setContentSize(window.contentView?.fittingSize ?? .zero); window.center() }
         window.orderFrontRegardless()
         window.makeKey()
-        NSApp.activate()
+        NSApp.comeFront()
     }
     func close() { window.close() }
     @objc private func back() { guide.back() }
@@ -200,6 +216,7 @@ final class GuideWindow: NSObject, NSWindowDelegate {
         timer?.invalidate()
         NotificationCenter.default.removeObserver(self)
         closed()
+        NSApp.goBack()
     }
 
     /// 自分が終わるのを待ってから、もう一度開く。

@@ -64,7 +64,7 @@ enum BarOrder {
     /// フォルダを選んでもらう。最初からそのフォルダを開いておくので、「許可」を押すだけで済む。
     /// やめたときは nil。許可されたのに表を読めないときは false。
     static func askAccess() -> Bool? {
-        NSApp.activate()
+        NSApp.comeFront()
         let panel = NSOpenPanel()
         panel.message = "アイコンを出し入れするには、macOS が並び順を入れているフォルダ（com.apple.MenuBar）の許可が必要です。\nこのまま「許可」を押してください。最初の1回だけです。"
         panel.prompt = "許可"

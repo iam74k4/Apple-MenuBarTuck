@@ -82,9 +82,12 @@ enum Layout {
     static func select(_ now: Int?, _ move: Move, count: Int) -> Int? {
         guard count > 0 else { return nil }
         guard let now else { return move == .left || move == .up ? count - 1 : 0 }
-        let step = switch move { case .left: -1; case .right: 1; case .up: -columns(for: count); case .down: columns(for: count) }
+        let columns = columns(for: count)
+        let step = switch move { case .left: -1; case .right: 1; case .up: -columns; case .down: columns }
         let next = now + step
-        return (0..<count).contains(next) ? next : now
+        if (0..<count).contains(next) { return next }
+        // 下の段が短くて真下にないときは、その段の端へ行く
+        return move == .down && now / columns < (count - 1) / columns ? count - 1 : now
     }
 
     /// 列ごとの「何か描いてあるか」から、最初のひとかたまりを探す。minWidth より細いものは、次とまとめる。
