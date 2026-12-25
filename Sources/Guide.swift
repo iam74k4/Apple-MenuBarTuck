@@ -25,18 +25,19 @@ final class Guide {
 
     /// macOS に聞くこと・頼むこと（テストでは差し替える）
     struct System {
-        var hasAccess, hasIcons, opensAtLogin: () -> Bool
-        var askAccess, askIcons: () -> Void
+        var hasAccess, hasIcons, hasOrder, opensAtLogin: () -> Bool
+        var askAccess, askIcons, askOrder: () -> Void
         var setLogin: (Bool) -> Void
     }
 
     private(set) var access = Grant.ask   // アクセシビリティ。これがないと始められない
     private(set) var icons = Grant.ask    // 画面収録。なくても始められる
+    private(set) var order = Grant.ask    // 並び順のフォルダ。なくても始められる
     private(set) var login = false
     @ObservationIgnored private let system: System
     @ObservationIgnored private var asked = Date.distantPast
 
-    init(_ system: System) { self.system = system; look() }
+    init(_ system: System) { self.system = system; look(); lookOrder() }
 
     /// 今の許可を見る。新しく許可されたら true
     @discardableResult
@@ -69,6 +70,13 @@ final class Guide {
         (icons, asked) = (.waiting, Date())
         system.askIcons()
     }
+    /// フォルダは、その場で選んでもらう。待つことがないので、済んだかどうかだけを見る。
+    func askOrder() {
+        back()
+        system.askOrder()
+        lookOrder()
+    }
+    private func lookOrder() { order = system.hasOrder() ? .done : .ask }
     func setLogin(_ on: Bool) { system.setLogin(on); look() }
 }
 
@@ -76,6 +84,7 @@ extension Guide.System {
     static let mac = Self(
         hasAccess: { AXIsProcessTrusted() },
         hasIcons: { CGPreflightScreenCaptureAccess() },
+        hasOrder: { MainActor.assumeIsolated { BarOrder.table() != nil } },
         opensAtLogin: { SMAppService.mainApp.status == .enabled },
         askAccess: {
             AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
@@ -84,6 +93,15 @@ extension Guide.System {
         askIcons: {
             CGRequestScreenCaptureAccess()
             openSettings("Privacy_ScreenCapture")
+        },
+        askOrder: {
+            MainActor.assumeIsolated {
+                guard BarOrder.askAccess() == false else { return }
+                let alert = NSAlert()
+                alert.messageText = "並び順を読めませんでした"
+                alert.informativeText = "フォルダは許可されましたが、中の並び順を読めません。macOS の作りが変わった可能性があります。"
+                alert.runModal()
+            }
         },
         setLogin: { on in
             do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
@@ -124,6 +142,10 @@ struct GuideView: View {
                     if guide.icons == .returned { Button("開き直す", action: reopen) }
                     else { grant(guide.icons, name: "画面収録", next: guide.access == .done, ask: guide.askIcons) }
                 }
+                Divider().padding(.horizontal, 14)
+                row("folder", "並び順のフォルダ", "箱から押す・出すのに使います。\nなくても始められます") {
+                    grant(guide.order, name: "並び順のフォルダ", next: guide.access == .done && guide.icons == .done, ask: guide.askOrder)
+                }
             }
             group {
                 row("power", "ログイン時に開く", "メニューバーに、いつも出しておく") {
@@ -132,7 +154,7 @@ struct GuideView: View {
             }
             // 青くするのは、次に押すものだけ
             let begin = Button(action: start) { Text("はじめる").frame(maxWidth: .infinity) }.controlSize(.extraLarge)
-            if guide.access == .done, guide.icons == .done { begin.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction) }
+            if guide.access == .done, guide.icons == .done, guide.order == .done { begin.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction) }
             else { begin.disabled(guide.access != .done) }
         }
         .padding(24)
