@@ -377,6 +377,15 @@ final class Shelf {
     /// 縮めたほうが広く使えるので、並びきらなかったものも、このとき見つかる。
     private func shootGlyphs() async -> [BarItem]? {
         var shots: [MenuBar.Shot] = []
+        // 数が多いと、左端まで見るために、ここへ来る前に区切りを縮めてある。そのまま2回撮ると同じ場所になり、壁紙の模様が消えない。
+        // 1枚目は、少し広げてずらした場所で撮る
+        if !isWide {
+            let notch = (divider.button?.window?.screen ?? NSScreen.main)?.auxiliaryTopRightArea?.minX
+            let frames = hiddenItems().map(\.frame) + [MenuBar.overflowFrame(expanded: true)].compactMap { $0 }
+            divider.length = Layout.thin + Layout.nudge(frames: frames, notch: notch)
+            await settle()
+            onButtonMoved(MenuBar.overflowFrame(expanded: true))
+        }
         if let shot = await MenuBar.shoot({ self.hiddenItems() }) { shots.append(shot) }
         divider.length = Layout.thin
         await settle()

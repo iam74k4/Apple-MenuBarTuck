@@ -10,6 +10,18 @@ final class LayoutTests: XCTestCase {
         XCTAssertTrue(Layout.isHidden(itemMidX: 1200, edge: 1206))
         XCTAssertFalse(Layout.isHidden(itemMidX: 1260, edge: 1206))
     }
+    /// 絵を2回撮るとき、1枚目は区切りを広げて場所をずらす。
+    func testNudgeMovesIconsLeftOfNotchToo() {
+        func item(_ x: CGFloat, _ width: CGFloat) -> CGRect { CGRect(x: x, y: 7, width: width, height: 24) }
+        // 実機で確かめた並び: ノッチ（右端 959）の左に2つ、右は「»」が 1036.5 から。97.5 に広げると、右の先頭がノッチを越えて左の2つも動いた
+        let around = [item(634, 30), item(670, 62), CGRect(x: 1036.5, y: 1, width: 18, height: 35), item(1060, 38), item(1096, 33)]
+        XCTAssertEqual(Layout.thin + Layout.nudge(frames: around, notch: 959), 97.5)
+        // ノッチの左に何もなければ、少しずらすだけでどれも動く
+        XCTAssertEqual(Layout.nudge(frames: Array(around.dropFirst(2)), notch: 959), 20)
+        XCTAssertEqual(Layout.nudge(frames: around, notch: nil), 20)   // ノッチのない画面
+        XCTAssertEqual(Layout.nudge(frames: [item(634, 30), item(962, 30)], notch: 959), 20)   // 右の先頭がノッチのすぐ隣
+        XCTAssertEqual(Layout.nudge(frames: [], notch: 959), 20)
+    }
     func testPanelStaysOnScreen() {
         XCTAssertEqual(Layout.panelX(buttonMidX: 1233, width: 180, screen: 0...1710), 1143)
         XCTAssertEqual(Layout.panelX(buttonMidX: 1700, width: 180, screen: 0...1710), 1522)

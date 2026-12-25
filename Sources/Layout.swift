@@ -16,6 +16,16 @@ enum Layout {
     /// 区切りより左にあるものが「しまう」対象。
     static func isHidden(itemMidX: CGFloat, edge: CGFloat) -> Bool { itemMidX < edge }
 
+    /// 絵を撮るとき、1枚目のために区切りを広げる幅。広げた分だけ、左のアイコンが左へずれる。
+    /// ノッチの左まで回っているアイコンは、ノッチに右詰めで並ぶので、少し広げただけでは動かない。
+    /// ノッチの右の先頭（frames と「»」のうち、いちばん左）がノッチを越えるまで広げると、1つ増えた分だけ動く。
+    /// notch は、ノッチの右端。ノッチのない画面では nil。
+    static func nudge(frames: [CGRect], notch: CGFloat?) -> CGFloat {
+        guard let notch, frames.contains(where: { $0.maxX <= notch }),
+              let first = frames.filter({ $0.minX >= notch }).map(\.minX).min() else { return 20 }
+        return max(20, first - notch + 12)
+    }
+
     /// 並び順の表（数字が大きいほど左）を、moving が anchor のすぐ左（または右）に来るように書き直す。
     /// ほかのものの順番は変えない。
     static func place(_ moving: [String], beside anchor: String, left: Bool, in table: [String: Double]) -> [String: Double]? {

@@ -35,7 +35,7 @@ struct Ink {
     init?(_ image: CGImage, scale: CGFloat) {
         let w = image.width, h = image.height
         var px = [UInt8](repeating: 0, count: w * h * 4)
-        guard w > 2, let ctx = Self.context(&px, w, h) else { return nil }
+        guard w > 2, h > 3, let ctx = Self.context(&px, w, h) else { return nil }
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         let paint = (0..<w * h).map { Color(Float(px[$0 * 4]), Float(px[$0 * 4 + 1]), Float(px[$0 * 4 + 2])) / 255 }
         var ground = paint
@@ -79,6 +79,17 @@ struct Ink {
         return result
     }
 
+    /// 上下の端は、いつもは何も描かれていない。そこに残っている濃さは、壁紙の薄い模様。
+    private var noise: Float {
+        [0, 1, height - 2, height - 1].reduce(0) { most, y in (0..<width).reduce(most) { max($0, depth[y * width + $1]) } }
+    }
+    /// これより薄いものは、背景とみなす。模様が写っていれば、その濃さの分だけ上げる。
+    /// 端の濃さがアイコンと変わらないときは、アイコンが端まで届いているだけなので、上げない。
+    private func cut(peak: Float) -> Float {
+        let part = noise / peak
+        return part < 0.5 ? max(floor, min(0.6, part * 1.5)) : floor
+    }
+
     /// 何も写っていなければ nil。
     var glyph: Glyph? {
         let columns = (0..<width).map { x in (0..<height).reduce(0) { max($0, depth[$1 * width + x]) } }
@@ -86,12 +97,12 @@ struct Ink {
         // 箱の1マスより幅広のものは、余白を切る。「絵＋数字」なら、左の絵だけにする（数字は変わるので、写しても古くなる）
         var range = 0..<width
         if CGFloat(width) / scale > Layout.cell {
-            range = Layout.firstPart(ink: columns.map { $0 > strongest * max(0.24, floor) }, minWidth: Int(10 * scale), gap: Int(2 * scale)) ?? range
+            range = Layout.firstPart(ink: columns.map { $0 > strongest * max(0.24, cut(peak: strongest)) }, minWidth: Int(10 * scale), gap: Int(2 * scale)) ?? range
         }
         let spots = (0..<height).flatMap { y in range.map { y * width + $0 } }
         // 残した部分の中で、いちばん濃いところを基準にする。白い部分があれば、それに合わせる
         let deepest = columns[range].max() ?? strongest, white = spots.reduce(0) { chroma[$1] == 0 ? max($0, depth[$1]) : $0 }
-        let peak = white > deepest * 0.6 ? white : deepest
+        let peak = white > deepest * 0.6 ? white : deepest, floor = cut(peak: peak)
         let cover = spots.map { max(0, min(1, (depth[$0] / peak - floor) / (0.96 - floor))) }
         // 白い部分と色の付いた部分の広さを比べる。ほとんどに色が付いていれば、白や黒のところも含めて1枚の絵とみなす
         var plain: Float = 0, colored: Float = 0, sign: Float = 0
@@ -108,7 +119,7 @@ struct Ink {
             }
             base[n * 4 + 3] = UInt8(a * (1 - part) * 255)
             guard a * part > 0 else { continue }
-            let pure = floor > 0.06 ? paint[i] : ground[i] + (paint[i] - ground[i]) / a   // 縁に混ざった背景の色を除く
+            let pure = self.floor > 0.06 ? paint[i] : ground[i] + (paint[i] - ground[i]) / a   // 縁に混ざった背景の色を除く
             let c = pure.clamped(lowerBound: .zero, upperBound: .one) * (a * part) * 255
             (color[n * 4], color[n * 4 + 1], color[n * 4 + 2], color[n * 4 + 3]) = (UInt8(c.x), UInt8(c.y), UInt8(c.z), UInt8(a * part * 255))
         }

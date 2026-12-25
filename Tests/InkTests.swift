@@ -28,6 +28,25 @@ final class InkTests: XCTestCase {
         XCTAssertEqual(pixel(glyph.base, 20, 20)?.alphaComponent ?? 0, 1, accuracy: 0.03)
         XCTAssertEqual(pixel(glyph.base, 3, 3)?.alphaComponent ?? 1, 0, accuracy: 0.03)
     }
+    /// 明るい壁紙の薄い模様（上下の端まで続く帯）は、箱の絵に残さない。
+    func testFaintPatternIsNotKept() throws {
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 60, pixelsHigh: 44, bitsPerSample: 8, samplesPerPixel: 4,
+                                      hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        color(0.76, 0.87, 0.52).setFill()   // 実機で測った色: 明るい緑の地に、少し濃い緑の帯
+        CGRect(x: 0, y: 0, width: 60, height: 44).fill()
+        color(0.66, 0.77, 0.4).setFill()
+        CGRect(x: 42, y: 0, width: 8, height: 44).fill()
+        NSColor.black.setFill()
+        CGRect(x: 10, y: 10, width: 24, height: 24).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        let glyph = try XCTUnwrap(Ink(bitmap.cgImage!, scale: 2)?.glyph)
+        XCTAssertNil(glyph.color)
+        XCTAssertEqual(pixel(glyph.base, 20, 20)?.alphaComponent ?? 0, 1, accuracy: 0.03)
+        XCTAssertEqual(pixel(glyph.base, 46, 22)?.alphaComponent ?? 1, 0, accuracy: 0.005)   // 帯の上
+        XCTAssertEqual(pixel(glyph.base, 3, 3)?.alphaComponent ?? 1, 0, accuracy: 0.005)
+    }
     func testBadgeKeepsItsColor() throws {
         let bars = [([color(0.15, 0.2, 0.37), color(0.12, 0.17, 0.32)], NSColor.white), ([color(0.85, 0.9, 0.95), color(0.95, 0.93, 0.9)], .black)]
         for (ground, shape) in bars {
