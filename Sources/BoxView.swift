@@ -9,6 +9,7 @@ final class Selection {
     var squeezed = false
     var tip = false    // 出し入れのしかたを添える（初めて開いたとき）
     var down = true    // メニューバーの矢印が、下を向いているか
+    var update = false // 新しい版がある
 }
 
 struct BoxView: View {
@@ -19,6 +20,7 @@ struct BoxView: View {
     let press: (Shelf.Entry, Bool) -> Void   // true は右クリック
     let drag: (Shelf.Entry) -> Void
     let spread: () -> Void
+    let update: () -> Void
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
@@ -42,6 +44,10 @@ struct BoxView: View {
                     Image(systemName: "chevron.backward.2").font(.title3).rotationEffect(.degrees(selection.down ? -90 : 0))   // メニューバーに見えている向き
                 }.accessibilityHidden(true)
                 Text("⌘を押しながら、アイコンを\n矢印へドラッグすると、しまえます").multilineTextAlignment(.center)
+                if selection.update {
+                    Divider()
+                    Button("アップデートがあります…", action: update).controlSize(.small)
+                }
             }.padding(.horizontal, 20).padding(.vertical, 8)
         } else {
             VStack(spacing: 8) {
@@ -57,6 +63,10 @@ struct BoxView: View {
                     // Wi-Fi など、箱に出せないものまで macOS が畳んでいるとき
                     Divider()
                     Button("ほかのアイコンも表示", action: spread).controlSize(.small)
+                }
+                if selection.update {
+                    Divider()
+                    Button("アップデートがあります…", action: update).controlSize(.small)
                 }
                 if selection.tip {
                     Divider()

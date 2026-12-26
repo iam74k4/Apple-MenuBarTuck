@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var guide: GuideWindow?
     private var timer: Timer?, apps: NSKeyValueObservation?
     private let drag = DragLoop()
+    private let updater = Updater()
     private var shield: Shield?
     private var grabbable: [BarItem] = []   // 透明な窓を重ねたアイコン。つかんだときに、読み直さずに使う
     private var listed: [Shelf.Entry] = []   // 「しまうアイコン」に並べたもの（左から）
@@ -29,13 +30,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         box.contentView = NSHostingView(rootView: BoxView(shelf: shelf, selection: selection,
             press: { [weak self] in self?.press($0, right: $1) },
             drag: { [weak self] in self?.dragOut($0) },
-            spread: { [weak self] in self?.spreadAll() }))
+            spread: { [weak self] in self?.spreadAll() },
+            update: { [weak self] in self?.checkUpdate() }))
         box.allowsToolTipsWhenApplicationIsInactive = true   // 前面に出ないアプリなので、これがないと名前の吹き出しが出ない
         box.onKey = { [weak self] in self?.key($0) ?? false }
         box.onRight = { [weak self] in self?.pressSelected(right: true) }
         button = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         dress(button, level: .statusBar)
         button.contentView = ButtonView { [weak self] in self?.clicked(right: $0) }
+
+        // 見つけたアップデートは、箱の下の1行で知らせる
+        updater.onChange = { [weak self] in self?.selection.update = self?.updater.waiting == true }
+        updater.onClose = { [weak self] in self?.later(0.5) { self?.goBack() } }   // 窓が閉じきってから、前面を元のアプリへ返す
 
         shelf.onClick = { [weak self] in self?.clicked(right: $0) }
         shelf.onButtonMoved = { [weak self] in self?.placeButton($0) }
@@ -301,6 +307,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let login = menu.addItem(withTitle: "ログイン時に開く", action: #selector(toggleLogin), keyEquivalent: "")
         login.target = self
         login.state = Guide.System.mac.opensAtLogin() ? .on : .off
+        if updater.isOn {
+            menu.addItem(withTitle: updater.waiting ? "アップデートがあります…" : "アップデートを確認…", action: #selector(checkUpdate), keyEquivalent: "").target = self
+        }
         menu.addItem(.separator())
         menu.addItem(withTitle: "MenuBarTuckを終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         Task { await MenuMirror.popUp(menu, at: NSPoint(x: buttonFrame.minX + 5, y: buttonFrame.minY - 4)) }
@@ -453,6 +462,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc private func checkUpdate() { close(); updater.check() }
     @objc private func toggleLogin() { Guide.System.mac.setLogin(!Guide.System.mac.opensAtLogin()); goBack() }
     /// 確認の窓を閉じたら、前面を元のアプリへ返す。案内が開いている間は、案内が前面のまま。
     private func goBack() { if guide == nil { NSApp.goBack() } }

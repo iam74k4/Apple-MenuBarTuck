@@ -1,15 +1,27 @@
 name: MenuBarTuck
 options: { bundleIdPrefix: com.iam74k4, deploymentTarget: { macOS: "26.0" } }
-settings: { base: { SWIFT_VERSION: "5", MARKETING_VERSION: "0.1", CURRENT_PROJECT_VERSION: "1" } }
+settings:
+  base:
+    SWIFT_VERSION: "5"
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"   # アップデートは、この数字の大小で新しいかどうかを決める。出すたびに1つ上げる
+    # アップデートの配信先（Sparkle の appcast.xml の URL）と、署名を確かめる公開鍵。配信先が空なら、アップデートの確認をしない。
+    # 一度出したら変えない。scripts/run.sh は配信先を空にして組み立てるので、手元の版は本番のアップデートを受け取らない
+    APPCAST_URL: ""
+    SPARKLE_PUBLIC_KEY: ""
+packages:
+  # 版を固定する（Package.resolved はコミットしないので、固定しないと、試していない版が入る）
+  Sparkle: { url: https://github.com/sparkle-project/Sparkle, exactVersion: "2.10.1" }
 targets:
   MenuBarTuck:
     type: application
     platform: macOS
     sources: [Sources, { path: Resources/AppIcon.icon, type: file, buildPhase: resources }]
+    dependencies: [{ package: Sparkle }]
     settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: com.iam74k4.MenuBarTuck, ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon, ENABLE_HARDENED_RUNTIME: YES } }
     info:
       path: Generated/Info.plist
-      properties: { LSUIElement: true, CFBundleDisplayName: MenuBarTuck, CFBundleDevelopmentRegion: ja, CFBundleLocalizations: [ja], CFBundleShortVersionString: $(MARKETING_VERSION), CFBundleVersion: $(CURRENT_PROJECT_VERSION) }
+      properties: { LSUIElement: true, CFBundleDisplayName: MenuBarTuck, CFBundleDevelopmentRegion: ja, CFBundleLocalizations: [ja], CFBundleShortVersionString: $(MARKETING_VERSION), CFBundleVersion: $(CURRENT_PROJECT_VERSION), SUFeedURL: $(APPCAST_URL), SUPublicEDKey: $(SPARKLE_PUBLIC_KEY), SUEnableAutomaticChecks: true }
   MenuBarTuckTests:
     type: bundle.unit-test
     platform: macOS
