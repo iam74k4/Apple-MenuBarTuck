@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var guide: GuideWindow?
     private var timer: Timer?, apps: NSKeyValueObservation?
     private let drag = DragLoop()
+    private var shield: Shield?
+    private var grabbable: [BarItem] = []   // 透明な窓を重ねたアイコン。つかんだときに、読み直さずに使う
     private var listed: [Shelf.Entry] = []   // 「しまうアイコン」に並べたもの（左から）
     private var placed = CGRect.zero, reading = false, movedAgain = false, pressing = false
     private var unread = false   // 新しく開いたアプリがあるのに、読めていない
@@ -53,6 +55,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(close), name: NSWindow.didResignKeyNotification, object: box)
         NotificationCenter.default.addObserver(self, selector: #selector(boxResized), name: NSWindow.didResizeNotification, object: box)
         NotificationCenter.default.addObserver(self, selector: #selector(screenChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        // しまったアイコンがある間の⌘ドラッグは、こちらで受け取る（macOS に渡すと、つかんだアイコンが薄くなって元の場所へ戻る）
+        shield = Shield(active: { [weak self] in
+            guard let self else { return false }
+            return !self.drag.running && !self.isOpen && !self.shelf.busy && self.shelf.barShown && self.inBar(NSEvent.mouseLocation)
+        }, frames: { [weak self] in await self?.shieldFrames() ?? [] }, grab: { [weak self] in self?.dragFromBar(at: $0, among: self?.grabbable) })
         // メニューバーのアイコンを⌘ドラッグし始めたら、「«」にしまえるようにする
         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
             guard event.modifierFlags.contains(.command) else { return }
@@ -62,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         timer = .scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.shelf.track()
+                self?.shield?.warm()
                 MenuBar.watch { self?.barMoved() }
             }
         }
@@ -165,12 +173,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func placeButton(_ mark: CGRect?) {
-        guard let mark, let top = NSScreen.screens.first?.frame.maxY else { placed = .zero; return button.orderOut(nil) }
+        guard let mark, let top = NSScreen.screens.first?.frame.maxY else { placed = .zero; shield?.forget(); return button.orderOut(nil) }
         let frame = CGRect(x: mark.minX - ButtonView.margin, y: top - mark.maxY - 1, width: mark.width + ButtonView.margin * 2, height: mark.height + 2)
         button.appearance = shelf.barAppearance   // メニューバーの文字の色（壁紙で変わる）に合わせる
         if placed != frame {   // 窓の位置は端数が丸められるので、頼んだ位置どうしで比べる
             placed = frame
             button.setFrame(frame, display: true)
+            shield?.forget()   // 並びが変わった。前に読んだアイコンの場所は、もう使えない
             if isOpen, shelf.pressing == nil { placeBox() }
         }
         if !button.isVisible { button.orderFrontRegardless() }
@@ -349,34 +358,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var tint: NSColor { shelf.barAppearance?.isDark ?? true ? .white : .black }
 
     /// メニューバーの⌘ドラッグ。「«」（とその左）で離すとしまい、ほかの場所では並べ替える。
-    /// p は、つかんだところ。アイコンを調べている間にも、ポインタは先へ進む。
-    private func dragFromBar(at p: NSPoint) {
+    /// p は、つかんだところ。アイコンを調べている間にも、ポインタは先へ進む。known は、少し前に読んだ並び（今もそこにあれば、読み直さない）。
+    private func dragFromBar(at p: NSPoint, among known: [BarItem]? = nil) {
         guard inBar(p), shelf.barShown else { return }
-        let bar = shelf.shown()
-        guard let index = bar.firstIndex(where: { ($0.frame.minX...$0.frame.maxX).contains(p.x) }) else { return }
+        func find(in bar: [BarItem]) -> Int? { bar.firstIndex { ($0.frame.minX...$0.frame.maxX).contains(p.x) } }
+        var bar = known ?? []
+        if find(in: bar).map({ MenuBar.item(id: bar[$0].id, pid: bar[$0].pid)?.frame != bar[$0].frame }) ?? true { bar = shelf.shown() }
+        guard let index = find(in: bar) else { return }
         let item = bar[index], before = index > 0 ? bar[index - 1].id : nil
-        let glyph = Task { await MenuBar.glyph(of: item) }   // 箱に並べる絵。動かし始めると、macOS が縮めたり薄くしたりするので、つかんだときに撮る
+        let glyph = Task { await MenuBar.glyph(of: item) }   // 箱に並べる絵。動かし始めると、macOS が縮めたり薄くしたりすることがあるので、つかんだときに撮る
         let others = bar.filter { $0.id != item.id }
-        drag.start(from: p, image: nil, tint: tint, find: { [weak self] p in
+        // 「«」が出ている間は、macOS が⌘ドラッグの並べ替えを受け付けず、本物は元の場所から動かない。代わりに、絵をポインタに付けて、入る場所を見せる
+        let carried = MenuBar.overflowFrame() != nil, tint = tint
+        let grip = CGSize(width: item.frame.midX - p.x, height: (NSScreen.screens.first?.frame.maxY ?? 0) - item.frame.midY - p.y)
+        drag.start(from: p, image: carried ? shelf.glyph(of: item.id)?.image(tint: tint) : nil, tint: tint, grip: carried ? grip : .zero, find: { [weak self] p in
             guard let self, self.inBar(p) else { return nil }
-            if p.x < self.buttonFrame.maxX { return .init(spot: .box) }
-            let spot = self.slot(p.x, in: others).spot
-            return spot == .bar(after: before) ? nil : .init(spot: spot)   // 元の場所なら、何もしない
+            if p.x < self.buttonFrame.maxX { return .init(spot: .box, sink: carried ? NSPoint(x: self.buttonFrame.midX, y: self.buttonFrame.midY) : nil) }
+            let target = self.slot(p.x, in: others)
+            if target.spot == .bar(after: before) { return nil }   // 元の場所なら、何もしない
+            return carried ? target : .init(spot: target.spot)
         }, over: { [weak self] in
             self?.buttonView?.targeted = $0 == .box
             if self?.drag.running == false { Task { try? await Task.sleep(for: .seconds(1.5)); await self?.shelf.keepOrder() } }
         },
-           drop: { [weak self] spot in Task { await self?.settle(item, at: spot, glyph: await glyph.value) } })
+           drop: { [weak self] spot in Task { await self?.settle(item, at: spot, glyph: await glyph.value, native: !carried) } })
+        if carried { Task { if let picture = await glyph.value?.image(tint: tint) { drag.show(picture) } } }   // 今の見た目で撮れたら、差し替える
     }
-    /// しまうときは、macOS がアイコンを元の場所へ戻しきる前に、すぐ動かす。並べ替えは、標準の⌘ドラッグが落ち着くのを待つ。
-    private func settle(_ item: BarItem, at spot: Shelf.Spot, glyph: Glyph?) async {
+    /// しまうときは、すぐ動かす。native は、macOS が本物を動かしているとき。並べ替えは、それが落ち着くのを待つ。
+    private func settle(_ item: BarItem, at spot: Shelf.Spot, glyph: Glyph?, native: Bool) async {
         let entry = Shelf.Entry(id: item.id, pid: item.pid, name: item.name, width: item.frame.width, glyph: glyph)
-        if spot != .box {
+        if spot != .box, native {
             try? await Task.sleep(for: .milliseconds(500))
             let bar = shelf.shown()
             if let now = bar.firstIndex(where: { $0.id == entry.id }), spot == .bar(after: now > 0 ? bar[now - 1].id : nil) { return }   // macOS が、もう並べ替えている
         }
         await move(entry, to: spot, ask: spot == .box)   // ただの並べ替えでは、許可を求めない
+    }
+    /// ⌘を押している間に、透明な窓を重ねる場所（左下が原点）。ほかのアプリのアイコンの上で、高さはメニューバーいっぱい。
+    /// 動いているアプリを全部たずねるので、画面を止めないように別のところで読む。
+    private func shieldFrames() async -> [CGRect] {
+        grabbable = await Task.detached(priority: .userInitiated) { () -> [BarItem] in
+            guard let mark = MenuBar.overflowFrame() else { return [] }
+            return MenuBar.items().filter { $0.frame.midX > mark.maxX }
+        }.value
+        guard let screen = NSScreen.screens.first else { return [] }
+        let bottom = min(screen.visibleFrame.maxY, screen.frame.maxY - 24)
+        return grabbable.map { CGRect(x: $0.frame.minX, y: bottom, width: $0.frame.width, height: screen.frame.maxY - bottom) }
     }
 
     /// 箱からのドラッグ。メニューバーで離すと、その場所に出す。

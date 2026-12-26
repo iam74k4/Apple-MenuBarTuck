@@ -415,6 +415,9 @@ final class Shelf {
     /// 区切りの左にあるものと、ノッチの右に入りきらなかったもの。
     private func hiddenItems() -> [BarItem] { MenuBar.items().filter { Layout.isHidden(itemMidX: $0.frame.midX, edge: max(edge, leftLimit)) } }
 
+    /// 前に撮った絵。メニューバーに出ているものでも、前に箱へ入っていれば残っている。
+    func glyph(of id: String) -> Glyph? { glyphs[id] }
+
     /// 終わったアプリを箱から消す。
     func prune() { entries.removeAll { !Self.isAlive($0.pid) } }
     /// アプリの一覧への問い合わせは、起動や終了と重なると一瞬「いない」と返ることがあるので、プロセスそのものを見る。
