@@ -59,6 +59,22 @@ enum BarOrder {
         return found.isEmpty ? [key(bundle, "Item-0")] : found   // まだ表にないものは、名前を付けていないときの決まった名前で足す
     }
 
+    /// 開いたアプリのアイコンを探すときに、「«」の右隣へ動かしてみる名前。1組ずつ試す。
+    /// 見える側に置いてあるアプリは、自分で出てくるので、試さない。
+    /// 表にまだないアプリは、名前を付けていないときの決まった名前で試す。識別子で入るアプリと、実行ファイルの名前で入るアプリがある。
+    static func probes(bundle: String, program: String?, leftOf own: String, in table: [String: Double]) -> [[String]] {
+        guard let base = table[own] else { return [] }
+        let names = [bundle] + (program.map { [$0] } ?? [])
+        for name in names {
+            let known = table.keys.filter { $0.hasPrefix(key(name, "")) }
+            guard !known.isEmpty else { continue }
+            let tucked = known.filter { table[$0]! > base }.sorted()
+            return tucked.isEmpty ? [] : [tucked]
+        }
+        var seen: Set<String> = []
+        return names.map { key($0, "Item-0") }.filter { seen.insert($0).inserted }.map { [$0] }
+    }
+
     // MARK: 許可
 
     /// フォルダを選んでもらう。最初からそのフォルダを開いておくので、「許可」を押すだけで済む。

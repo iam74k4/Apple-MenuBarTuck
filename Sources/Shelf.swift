@@ -272,6 +272,10 @@ final class Shelf {
     private func expand() async -> Bool {
         for _ in 0..<3 {
             if MenuBar.overflowFrame(expanded: true) != nil { return true }
+            guard MenuBar.overflowFrame() != nil else {   // 全部並びきっていて、「«」そのものがない
+                try? await Task.sleep(for: .milliseconds(60))
+                continue
+            }
             MenuBar.pressOverflow(expanded: false)
             for _ in 0..<30 {
                 if MenuBar.overflowFrame(expanded: true) != nil { return true }
@@ -333,7 +337,8 @@ final class Shelf {
             divider.length = Layout.thin
             await settle()
             onButtonMoved(MenuBar.overflowFrame(expanded: true))
-            if await expand() { found = await steadyItems() }
+            _ = await expand()   // 全部並びきると、「«」はなくなる。そのときも読み直す
+            found = await steadyItems(all: true)
         }
         lost = missing(from: found)
         if canSeeIcons, found.contains(where: { glyphs[$0.id] == nil }) || entries.isEmpty || !lost.isEmpty {
@@ -350,9 +355,14 @@ final class Shelf {
         if complete { learnPlain() }
     }
     /// 広がった直後は、まだ一覧に出そろっていないことがあるので、変わらなくなるまで待つ。
-    private func steadyItems() async -> [BarItem] {
+    /// all は、区切りを縮めて全部を並べたとき。知っているものが出そろうまでは、変わらなくても、もう少し待つ。
+    private func steadyItems(all: Bool = false) async -> [BarItem] {
         var found = hiddenItems(), same = 0
-        for _ in 0..<15 where same < 2 {
+        let start = Date()
+        var turn = 0
+        func isShort() -> Bool { let ids = Set(found.map(\.id)); return entries.contains { !ids.contains($0.id) && Self.isAlive($0.pid) } }
+        while turn < 15 && same < 2 || all && isShort() && Date().timeIntervalSince(start) < 0.6 {
+            turn += 1
             try? await Task.sleep(for: .milliseconds(15))
             let now = hiddenItems()
             same = now.map(\.id) == found.map(\.id) && !now.isEmpty ? same + 1 : 0
@@ -410,7 +420,7 @@ final class Shelf {
     /// アプリの一覧への問い合わせは、起動や終了と重なると一瞬「いない」と返ることがあるので、プロセスそのものを見る。
     private static func isAlive(_ pid: pid_t) -> Bool { kill(pid, 0) == 0 || errno == EPERM }
 
-    /// 起動したアプリのアイコンを、探す必要があるか。探すには一瞬広げるので、アイコンの列が見えてしまう。
+    /// 起動したアプリのアイコンを、探す必要があるか。
     /// アイコンを出さないアプリは覚えておき、探すのは初めて見るアプリと、アイコンを持つアプリだけにする。
     func isUnknown(_ app: NSRunningApplication) -> Bool {
         guard let bundle = app.bundleIdentifier, app.activationPolicy != .prohibited, !plain.contains(bundle) else { return false }
@@ -427,6 +437,63 @@ final class Shelf {
         let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy != .prohibited && $0.bundleIdentifier?.hasPrefix("com.apple.") == false && ($0.launchDate ?? .distantPast) < old }
         plain = plain.union(apps.filter { !owners.contains($0.processIdentifier) }.compactMap(\.bundleIdentifier))
             .subtracting(apps.filter { owners.contains($0.processIdentifier) }.compactMap(\.bundleIdentifier))
+    }
+
+    // MARK: 開いたアプリのアイコンを取り込む
+
+    enum Probe { case found, none, later, blind }
+
+    /// 開いたアプリがアイコンを出していたら、箱に入れる。last は、これで探すのをやめるとき。
+    /// 畳まれたアイコンは読めず、広げて読むと、しまったアイコンの列が見えてしまう。
+    /// 代わりに、そのアプリの並び順だけを「«」の右隣に書き換える。アイコンがあればそこへ出てくるので、絵を撮ってしまい直す。なければ、何も起きない。
+    /// later は、今は試せないとき。blind は、並び順の表を読めないとき（フォルダの許可がない）。
+    func probe(_ app: NSRunningApplication, last: Bool) async -> Probe {
+        guard let bundle = app.bundleIdentifier, trusted, hasRead, !isSpread, barShown, !MenuBar.isBusy(), !isSqueezed(), MenuBar.responds(app.processIdentifier) else { return .later }
+        guard isWide else { return .none }   // 何もしまっていない間は、新しいアイコンもそのまま見える
+        guard BarOrder.table() != nil else { return .blind }
+        guard await begin() else { return .later }
+        defer { end() }
+        guard let old = BarOrder.table() else { return .blind }
+        let pid = app.processIdentifier, id = bundle + "#0"
+        let (table, own) = withDivider(old)
+        let tries = BarOrder.probes(bundle: bundle, program: app.executableURL?.lastPathComponent, leftOf: own, in: table)
+        for keys in tries {
+            guard let placed = Layout.place(keys, beside: own, left: false, in: table) else { continue }
+            guard BarOrder.write(placed) else { return .blind }
+            if let item = await arrival(id: id, pid: pid) {
+                await adopt(item)
+                return .found
+            }
+            // 出てこなかった。書いたものを消し、動かしたものは元の場所へ戻す
+            let now = withDivider(BarOrder.table() ?? table).table
+            _ = BarOrder.write(Layout.putBack(keys.filter { table[$0] != nil }, as: table, in: now), removing: keys.filter { table[$0] == nil })
+        }
+        // 前に箱へ入れていたアプリは、アイコンが遅れて出るだけかもしれないので、次に開いたときも探す
+        if last, !tries.isEmpty, tries.joined().allSatisfy({ table[$0] == nil }) { plain.insert(bundle) }
+        return .none
+    }
+    /// 「«」の右に、そのアイコンが出てくるのを待つ。出てくるときは、すぐに出る。
+    private func arrival(id: String, pid: pid_t) async -> BarItem? {
+        var last: BarItem?
+        for _ in 0..<6 {
+            try? await Task.sleep(for: .milliseconds(40))
+            let item = MenuBar.item(id: id, pid: pid)
+            if item != nil { chase() }   // 「«」が左へよけるので、ボタンも追いかける
+            if let item, item.frame == last?.frame { return item }   // 動き終わってから撮る
+            last = item
+        }
+        return last
+    }
+    /// 「«」の右に出てきたアイコンを、箱に入れる。前にしまっていたものなら、箱の中の場所も前と同じにする。
+    private func adopt(_ item: BarItem) async {
+        let saved = UserDefaults.standard.stringArray(forKey: "hidden") ?? []
+        var entry = entry(item)
+        if let glyph = await MenuBar.glyph(of: item) { entry.glyph = glyph }   // しまうと撮れないので、先に撮る
+        guard await tuck(entry), saved.contains(entry.id) else { return }
+        func place(_ entry: Entry) -> Int { saved.firstIndex(of: entry.id) ?? saved.count }
+        entries = entries.enumerated().sorted { (place($0.element), $0.offset) < (place($1.element), $1.offset) }.map(\.element)
+        if let old = BarOrder.table() { _ = BarOrder.write(withDivider(old).table) }
+        remember()
     }
 
     // MARK: 押す
@@ -617,6 +684,7 @@ final class Shelf {
         }
         entries.removeAll { $0.id.hasPrefix(app) }
         if spot == .box {
+            plain.remove(String(entry.id.prefix { $0 != "#" }))   // 次に開いたときも探す
             if entry.glyph?.base.isTemplate == true { glyphs[entry.id] = entry.glyph }   // アプリのロゴは仮の絵なので、覚えない
             entries += group.isEmpty ? [entry] : group.map(self.entry)
         }

@@ -14,6 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let drag = DragLoop()
     private var listed: [Shelf.Entry] = []   // 「しまうアイコン」に並べたもの（左から）
     private var placed = CGRect.zero, reading = false, movedAgain = false, pressing = false
+    private var unread = false   // 新しく開いたアプリがあるのに、読めていない
+    private var looking = false  // 開いたアプリのアイコンを探している
+    private var screens = AppDelegate.screenLayout()
     private var buttonView: ButtonView? { button.contentView as? ButtonView }
 
     func applicationDidFinishLaunching(_ note: Notification) {
@@ -92,19 +95,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: 読み直すきっかけ
 
-    /// アイコンは、起動してしばらくたってから出るアプリもあるので、2回見る。
+    /// 開いたアプリがアイコンを出したら、箱に入れる。アイコンは、起動してしばらくたってから出るアプリもあるので、3回見る。
     private func appsLaunched(_ apps: [NSRunningApplication]) {
         // 起動した瞬間は、まだ名前が分からないことがある
-        let apps = apps.filter { $0.bundleIdentifier?.hasPrefix("com.apple.") != true }
-        guard !apps.isEmpty else { return }
-        for delay in [2.0, 10] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                MainActor.assumeIsolated { if apps.contains(where: { !$0.isTerminated && self.shelf.isUnknown($0) }) { self.rescanSoon(after: 0.5) } }
+        for app in apps where app.bundleIdentifier?.hasPrefix("com.apple.") != true {
+            for delay in [2.0, 10, 30] { later(delay) { self.look(app, last: delay == 30) } }
+        }
+    }
+    private func look(_ app: NSRunningApplication, last: Bool, turn: Int = 0) {
+        guard !app.isTerminated, shelf.isUnknown(app) else { return }
+        // 箱やメニューを使っている間は、待つ
+        let again = { if turn < 30 { self.later(2) { self.look(app, last: last, turn: turn + 1) } } }
+        if looking || isOpen || drag.running || pressing || shelf.busy || MenuBar.isBusy() { return again() }
+        looking = true   // いくつも同時に開いたときは、1つずつ
+        Task {
+            defer { looking = false }
+            switch await shelf.probe(app, last: last) {
+            case .later: again()
+            case .blind: unread = true   // 並び順を書き換えられないときは、広げて読むしかない。勝手には広げず、次に箱を開くときに読む
+            case .found, .none: break
             }
         }
     }
+    private func later(_ delay: Double, _ work: @escaping @MainActor () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated(work) }
+    }
 
-    @objc private func screenChanged() { rescanSoon() }
+    /// 画面の構成が変わったら、読み直す。スリープからの復帰などでも届くので、並びが同じなら何もしない（読むにはアイコンの列を広げるので、目に付く）。
+    @objc private func screenChanged() {
+        let now = Self.screenLayout()
+        guard now != screens else { return }
+        screens = now
+        rescanSoon()
+    }
+    private static func screenLayout() -> [String] { NSScreen.screens.map { "\($0.frame) \($0.auxiliaryTopRightArea ?? .zero)" } }
     private func rescanSoon(after delay: Double = 2) {
         NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(rescanNow), object: nil)
         perform(#selector(rescanNow), with: nil, afterDelay: delay)
@@ -162,6 +186,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shelf.refreshPermissions()
         guard shelf.trusted else { return showGuide() }
         guard shelf.hasRead else { Task { await shelf.ready(); showBox(tip: tip) }; return }   // 読む前に押されたら、空の箱を見せずに待つ
+        if unread, NSWorkspace.shared.runningApplications.contains(where: shelf.isUnknown) {   // 並び順を書き換えられないまま、新しいアプリが開いていた
+            unread = false
+            Task { await shelf.rescan(); showBox(tip: tip) }
+            return
+        }
         showBox(tip: tip)
     }
     private func showBox(tip: Bool = false) {
