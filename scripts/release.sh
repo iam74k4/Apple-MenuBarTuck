@@ -1,10 +1,11 @@
 #!/bin/zsh
 # 配る版を作る。Developer ID で署名し、公証を通して、DMG とアップデートのフィード（appcast.xml）を build/release/updates に作る。
 #
-#   NOTARY_PROFILE=<名前> scripts/release.sh   本番。名前は、xcrun notarytool store-credentials で保存したプロファイル
+#   NOTARY_PROFILE=<名前> scripts/release.sh   本番。名前は、xcrun notarytool store-credentials で保存したプロファイル。
+#                                                版のタグ（scripts/version.sh tag）を打ったコミットからだけ作れる
 #   scripts/release.sh --dry-run                 手元の開発用証明書で、公証なしで最後まで通す（流れの確認用。配らない）
 #
-# 前もって、project.yml の APPCAST_URL と SPARKLE_PUBLIC_KEY を埋め、CURRENT_PROJECT_VERSION を前に出した版より大きくする。
+# 前もって、project.yml の APPCAST_URL と SPARKLE_PUBLIC_KEY を埋める。ビルド番号は、いまの時刻（1970年からの分）から自動で付く。
 # Sparkle の秘密鍵は、ログインキーチェーンのものを使う。名前を分けた鍵は SPARKLE_ACCOUNT、ファイルの鍵は SPARKLE_KEY_FILE で渡す。
 set -euo pipefail
 cd "${0:h}/.."
@@ -12,7 +13,7 @@ DRY=; [[ ${1:-} == --dry-run ]] && DRY=1
 die() { print -u2 "やめました: $*"; exit 1 }
 setting() { sed -n "s/^ *$1: *\"\([^\"]*\)\".*/\1/p" project.yml | head -1 }
 
-VERSION=$(setting MARKETING_VERSION) BUILD=$(setting CURRENT_PROJECT_VERSION)
+VERSION=$(scripts/version.sh show) BUILD=$(scripts/version.sh build-number)
 FEED=${APPCAST_URL:-$(setting APPCAST_URL)} KEY=${SPARKLE_PUBLIC_KEY:-$(setting SPARKLE_PUBLIC_KEY)}
 [[ -n $FEED && -n $KEY ]] || die "project.yml の APPCAST_URL と SPARKLE_PUBLIC_KEY が空です"
 if [[ -n $DRY ]]; then
@@ -20,9 +21,12 @@ if [[ -n $DRY ]]; then
 else
   CERT="Developer ID Application" STAMP=--timestamp
   [[ -n ${NOTARY_PROFILE:-} ]] || die "NOTARY_PROFILE がありません（公証に使う、notarytool のプロファイルの名前）"
+  # 配ったもののコミットを後からたどれるように、版のタグを打ったコミットからだけ作る
+  scripts/version.sh at-tag || die "版のタグ v$VERSION を打ってから作ります（scripts/version.sh check で確かめ、scripts/version.sh tag で打つ）"
+  [[ -z $(git status --porcelain) ]] || die "コミットしていない変更があります"
   # 配信中の版より小さい番号で出すと、アップデートとして届かない
   LIVE=$(curl -fsSL "$FEED" 2>/dev/null | sed -n 's/.*<sparkle:version>\([0-9]*\)<.*/\1/p' | sort -n | tail -1) || true
-  [[ -z $LIVE || $BUILD -gt $LIVE ]] || die "ビルド番号 $BUILD は、配信中の $LIVE より大きくありません（project.yml の CURRENT_PROJECT_VERSION を上げる）"
+  [[ -z $LIVE || $BUILD -gt $LIVE ]] || die "ビルド番号 $BUILD は、配信中の $LIVE より大きくありません（この Mac の時計を確かめる）"
 fi
 ID=$(security find-identity -v -p codesigning | awk -v cert="$CERT" 'index($0, cert) {print $2; exit}')
 [[ -n $ID ]] || die "署名に使う証明書（$CERT）が、キーチェーンにありません"
@@ -32,7 +36,7 @@ OUT=build/release APP=build/release/MenuBarTuck.app DMG=build/release/updates/Me
 rm -rf $OUT; mkdir -p $OUT/updates $OUT/dmg
 xcodegen generate -q
 xcodebuild -project MenuBarTuck.xcodeproj -scheme MenuBarTuck -configuration Release -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO \
-  APPCAST_URL="$FEED" SPARKLE_PUBLIC_KEY="$KEY" build -quiet
+  CURRENT_PROJECT_VERSION="$BUILD" APPCAST_URL="$FEED" SPARKLE_PUBLIC_KEY="$KEY" build -quiet
 ditto build/dd/Build/Products/Release/MenuBarTuck.app $APP
 scripts/sign.sh $APP "$ID" $STAMP
 
