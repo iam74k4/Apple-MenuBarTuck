@@ -1,0 +1,58 @@
+name: build
+
+# ビルドとテストが通ることを見る。ジョブ名 build が status check の名前。
+# 走らせるのは PR と手動実行だけ。PR で通したものを、マージのあとの push でもう一度走らせない。
+on:
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+# 同じ PR の古い実行は打ち切る。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Xcode はパスで固定する。上げるときは意図的な PR で。
+  DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
+  # XcodeGen はランナーに入っていないので、版を固定した公式の zip を取ってくる。
+  XCODEGEN_VERSION: "2.46.0"
+  XCODEGEN_SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: 版がそろっているか
+        run: ./scripts/version.sh files
+
+      - name: スクリプトの構文
+        run: zsh -n scripts/release.sh scripts/run.sh scripts/sign.sh
+
+      - name: XcodeGen を入れる
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
+          echo "$RUNNER_TEMP/xcodegen/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: プロジェクトを作る
+        run: xcodegen generate
+
+      - name: テスト
+        run: |
+          xcodebuild test -project MenuBarTuck.xcodeproj -scheme Tests -destination 'platform=macOS' \
+            -derivedDataPath build/dd CODE_SIGN_IDENTITY=- -quiet
+
+      # 配る版の署名と公証は、鍵のある手元で scripts/release.sh がする。
+      - name: アプリのビルド（署名なし）
+        run: |
+          xcodebuild build -project MenuBarTuck.xcodeproj -scheme MenuBarTuck -configuration Release \
+            -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO -quiet
