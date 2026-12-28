@@ -109,9 +109,12 @@ enum MenuBar {
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
         return session?["CGSSessionScreenIsLocked"] as? Bool == true || session?[kCGSessionOnConsoleKey] as? Bool == false || CGDisplayIsAsleep(CGMainDisplayID()) != 0
     }
-    /// メニューバーが画面に出ているか。全画面の動画や「自動的に隠す」では、本体の窓が画面の外へ出る。
+    /// メニューバーが画面に出ているか。隠れている間は、本体の窓が画面の外へ出るか、macOS が上に黒い帯をかぶせる（ノッチのある画面の全画面）。
     static func isShown() -> Bool {
-        !isAway && windows().contains { $0.layer == Int(CGWindowLevelForKey(.mainMenuWindow)) && $0.owner == "Window Server" && $0.frame.minY >= 0 }
+        guard !isAway else { return false }
+        let windows = windows(), level = Int(CGWindowLevelForKey(.mainMenuWindow))
+        let bands = windows.filter { $0.owner == "MenuBarAgent" && $0.layer > level }
+        return windows.contains { bar in bar.layer == level && bar.owner == "Window Server" && bar.frame.minY >= 0 && !bands.contains { $0.frame.contains(bar.frame) } }
     }
     /// 前面のアプリのメニューの右端。
     static func menusEnd() -> CGFloat {
