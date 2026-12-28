@@ -27,18 +27,31 @@ enum MenuBar {
     }
 
     /// 部品の一覧を返せる状態か。固まっているアプリや、起動の途中のアプリは false。
-    static func responds(_ pid: pid_t) -> Bool {
-        let root = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(root, 0.25)
-        return copy(root, kAXRoleAttribute) != nil
+    static func responds(_ pid: pid_t) -> Bool { ask(pid, kAXRoleAttribute) != nil }
+
+    /// アプリに、部品を1つたずねる。固まっているアプリは0.25秒であきらめ、返事が戻るまでは聞かない。
+    private static func ask(_ pid: pid_t, _ key: String) -> CFTypeRef? {
+        guard !silent.contains(pid) else { return nil }
+        let (value, waited) = ask(pid, key, limit: 0.25)
+        if waited { silent.add(pid) }
+        return value
+    }
+    /// waited は、時間いっぱい待っても返事がなかったとき。起動の途中や、もう終わったアプリは、すぐに断られるので false。
+    private static func ask(_ pid: pid_t, _ key: String, limit: Float) -> (value: CFTypeRef?, waited: Bool) {
+        let root = AXUIElementCreateApplication(pid), start = ContinuousClock.now
+        AXUIElementSetMessagingTimeout(root, limit)
+        let value = copy(root, key)
+        return (value, value == nil && ContinuousClock.now - start > .seconds(Double(limit) * 0.8))
+    }
+    private static let silent = Silent { !ask($0, kAXRoleAttribute, limit: 1).waited }
+    /// アプリがメニューバーに出しているアイコン。
+    private static func icons(of pid: pid_t) -> [AXUIElement]? {
+        guard let bar = ask(pid, "AXExtrasMenuBar"), CFGetTypeID(bar) == AXUIElementGetTypeID() else { return nil }
+        return copy(bar as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement]
     }
 
     private static func items(of app: NSRunningApplication, bundle: String) -> [BarItem] {
-        let root = AXUIElementCreateApplication(app.processIdentifier)
-        AXUIElementSetMessagingTimeout(root, 0.25)
-        guard let bar = copy(root, "AXExtrasMenuBar"), CFGetTypeID(bar) == AXUIElementGetTypeID(),
-              let children = copy(bar as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement] else { return [] }
-        return children.enumerated().compactMap { index, element in
+        (icons(of: app.processIdentifier) ?? []).enumerated().compactMap { index, element in
             guard let frame = frame(of: element), frame.width > 0 else { return nil }
             return BarItem(id: "\(bundle)#\(index)", pid: app.processIdentifier,
                            name: bundle == "com.apple.TextInputMenuAgent" ? "入力ソース" : app.localizedName ?? bundle, frame: frame)
@@ -49,11 +62,7 @@ enum MenuBar {
 
     /// アイコンそのもの。畳まれると使えなくなるので、広げている間だけ使う。
     static func element(id: String, pid: pid_t) -> AXUIElement? {
-        let root = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(root, 0.25)
-        guard let index = id.split(separator: "#").last.flatMap({ Int($0) }),
-              let bar = copy(root, "AXExtrasMenuBar"), CFGetTypeID(bar) == AXUIElementGetTypeID() else { return nil }
-        let icons = children(bar as! AXUIElement)
+        guard let index = id.split(separator: "#").last.flatMap({ Int($0) }), let icons = icons(of: pid) else { return nil }
         return icons.indices.contains(index) ? icons[index] : nil
     }
 
@@ -106,10 +115,8 @@ enum MenuBar {
     }
     /// 前面のアプリのメニューの右端。
     static func menusEnd() -> CGFloat {
-        guard let app = NSWorkspace.shared.menuBarOwningApplication else { return 0 }
-        let root = AXUIElementCreateApplication(app.processIdentifier)
-        AXUIElementSetMessagingTimeout(root, 0.25)   // 固まっているアプリを、長く待たない
-        guard let bar = copy(root, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() else { return 0 }
+        guard let app = NSWorkspace.shared.menuBarOwningApplication,
+              let bar = ask(app.processIdentifier, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() else { return 0 }
         return children(bar as! AXUIElement).last.flatMap(frame)?.maxX ?? 0
     }
 

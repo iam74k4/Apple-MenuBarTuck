@@ -26,7 +26,7 @@ targets:
   MenuBarTuckTests:
     type: bundle.unit-test
     platform: macOS
-    sources: [Tests, Sources/Layout.swift, Sources/Ink.swift, Sources/Guide.swift, Sources/Order.swift]
+    sources: [Tests, Sources/Layout.swift, Sources/Ink.swift, Sources/Guide.swift, Sources/Order.swift, Sources/Silent.swift]
     settings: { base: { GENERATE_INFOPLIST_FILE: YES, PRODUCT_BUNDLE_IDENTIFIER: com.iam74k4.MenuBarTuckTests } }
 schemes:
   MenuBarTuck: { build: { targets: { MenuBarTuck: all } }, run: { config: Debug } }
