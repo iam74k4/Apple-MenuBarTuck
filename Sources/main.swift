@@ -118,8 +118,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     private func look(_ app: NSRunningApplication, last: Bool, turn: Int = 0) {
         guard !app.isTerminated, shelf.isUnknown(app) else { return }
-        // 箱やメニューを使っている間は、待つ
-        let again = { if turn < 30 { self.later(2) { self.look(app, last: last, turn: turn + 1) } } }
+        // 箱やメニューを使っている間は、待つ。メニューバーが隠れている間（全画面の動画など）は、出てくるまで何度でも待つ
+        let again = { if turn < 30 { self.later(2) { self.look(app, last: last, turn: self.shelf.barShown ? turn + 1 : turn) } } }
         if looking || isOpen || drag.running || pressing || shelf.busy || MenuBar.isBusy() { return again() }
         looking = true   // いくつも同時に開いたときは、1つずつ
         Task {

@@ -346,11 +346,12 @@ final class Shelf {
         }
         guard !MenuBar.isAway else { return }   // 途中でロックされた
         let complete = !isShort() || !isWide
-        // 並びきらなかったものは、前に見つけたまま残す
-        let kept = fresh ? [] : entries.filter { old in !found.contains { $0.id == old.id }
-            && Self.isAlive(old.pid)
+        // 並びきらなかったものと、固まっているアプリのものは、前に見つけたまま残す
+        let kept = entries.filter { old in !found.contains { $0.id == old.id }
+            && Self.isAlive(old.pid) && (!fresh || !MenuBar.responds(old.pid))
             && MenuBar.item(id: old.id, pid: old.pid) == nil }
-        entries = kept + found.map(entry)
+        let all = kept + found.map(entry), order = Layout.fill(found.map(\.id), with: kept.map(\.id), as: entries.map(\.id))
+        entries = order.compactMap { id in all.first { $0.id == id } }
         lost = missing(from: found)
         if complete { learnPlain() }
     }
@@ -509,6 +510,9 @@ final class Shelf {
         pressing = entry.id   // 読み直しの途中で待つときも、押したことが見えるように
         guard await begin() else { pressing = nil; return }
         defer { pressing = nil; end() }
+        // 固まっているアプリは、押しても何も出ない。2秒待っても返事が戻らなければ、箱を開いたままにしてやめる
+        for _ in 0..<20 where !MenuBar.responds(entry.pid) { try? await Task.sleep(for: .milliseconds(100)) }
+        guard MenuBar.responds(entry.pid) else { return }
         let tight = isSqueezed()   // 右に空きがないと分かっているなら、出そうとしない
         if !tight, let table = BarOrder.table() {
             switch await pressBeside(entry, right: right, in: table, willShow: willShow) {
@@ -535,7 +539,7 @@ final class Shelf {
             await settle()
             if await expand() {
                 if let item = await arrive(entry, where: { _ in true }) { _ = await clickAndWait(item, right: right) }
-                else if !unnamed.contains(entry.id) { entries.removeAll { $0.id == entry.id }; remember() }   // 全部広げてもないので、アプリの設定などで消されている
+                else if !unnamed.contains(entry.id), MenuBar.responds(entry.pid) { entries.removeAll { $0.id == entry.id }; remember() }   // 全部広げてもないので、アプリの設定などで消されている
             }
         }
         _ = await hide()
@@ -703,7 +707,7 @@ final class Shelf {
         entries = before
         await takeEffect()
         _ = await hide()
-        return spot == .box ? .failed : guessed.isEmpty ? .noRoom : .unnamed
+        return spot == .box || !MenuBar.responds(entry.pid) ? .failed : guessed.isEmpty ? .noRoom : .unnamed
     }
 
     /// 表に、今の区切りが必ず入っているようにする。前に使った区切りは片づける。

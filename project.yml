@@ -1,5 +1,5 @@
 name: MenuBarTuck
-options: { bundleIdPrefix: com.iam74k4, deploymentTarget: { macOS: "26.0" } }
+options: { bundleIdPrefix: com.iam74k4, deploymentTarget: { macOS: "27.0" } }
 settings:
   base:
     SWIFT_VERSION: "5"
@@ -8,8 +8,8 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     # アップデートの配信先（Sparkle の appcast.xml の URL）と、署名を確かめる公開鍵。配信先が空なら、アップデートの確認をしない。
     # 一度出したら変えない。scripts/run.sh は配信先を空にして組み立てるので、手元の版は本番のアップデートを受け取らない
-    APPCAST_URL: ""
-    SPARKLE_PUBLIC_KEY: ""
+    APPCAST_URL: "https://github.com/iam74k4/Apple-MenuBarTuck/releases/latest/download/appcast.xml"
+    SPARKLE_PUBLIC_KEY: "9NvntxvyHAJZZKUhspC5HAsgldRsf0WKCHFLT2fcN8w="
 packages:
   # 版を固定する（Package.resolved はコミットしないので、固定しないと、試していない版が入る）
   Sparkle: { url: https://github.com/sparkle-project/Sparkle, exactVersion: "2.10.1" }
@@ -26,7 +26,7 @@ targets:
   MenuBarTuckTests:
     type: bundle.unit-test
     platform: macOS
-    sources: [Tests, Sources/Layout.swift, Sources/Ink.swift, Sources/Guide.swift, Sources/Order.swift]
+    sources: [Tests, Sources/Layout.swift, Sources/Ink.swift, Sources/Guide.swift, Sources/Order.swift, Sources/Silent.swift]
     settings: { base: { GENERATE_INFOPLIST_FILE: YES, PRODUCT_BUNDLE_IDENTIFIER: com.iam74k4.MenuBarTuckTests } }
 schemes:
   MenuBarTuck: { build: { targets: { MenuBarTuck: all } }, run: { config: Debug } }
