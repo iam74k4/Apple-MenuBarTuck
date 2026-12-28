@@ -5,8 +5,8 @@
 #                                                版のタグ（scripts/version.sh tag）を打ったコミットからだけ作れる
 #   scripts/release.sh --dry-run                 手元の開発用証明書で、公証なしで最後まで通す（流れの確認用。配らない）
 #
-# 前もって、project.yml の APPCAST_URL と SPARKLE_PUBLIC_KEY を埋める。ビルド番号は、いまの時刻（1970年からの分）から自動で付く。
-# Sparkle の秘密鍵は、ログインキーチェーンのものを使う。名前を分けた鍵は SPARKLE_ACCOUNT、ファイルの鍵は SPARKLE_KEY_FILE で渡す。
+# ビルド番号は、いまの時刻（1970年からの分）から自動で付く。
+# Sparkle の秘密鍵は、ログインキーチェーンの MenuBarTuck という名前のものを使う。ファイルの鍵は SPARKLE_KEY_FILE で渡す。
 set -euo pipefail
 cd "${0:h}/.."
 DRY=; [[ ${1:-} == --dry-run ]] && DRY=1
@@ -62,10 +62,12 @@ SPARKLE=$(dirname "$(find build/dd/SourcePackages/artifacts -name generate_appca
 SIGNER=()
 if [[ -n ${SPARKLE_KEY_FILE:-} ]]; then SIGNER=(--ed-key-file $SPARKLE_KEY_FILE)
 else
-  [[ -z ${SPARKLE_ACCOUNT:-} ]] || SIGNER=(--account $SPARKLE_ACCOUNT)
+  SIGNER=(--account MenuBarTuck)
   [[ $($SPARKLE/generate_keys $SIGNER -p) == $KEY ]] || die "キーチェーンの Sparkle の鍵が、SPARKLE_PUBLIC_KEY と合いません"
 fi
-$SPARKLE/generate_appcast $SIGNER --download-url-prefix "${FEED%/*}/" --maximum-deltas 0 -o $OUT/updates/appcast.xml $OUT/updates
+# フィードは releases/latest から読ませ、DMG は版ごとの場所を指す（latest のままだと、次の版を出したときに、前のフィードを読んだ人の DMG がなくなる）
+BASE=${${FEED%/*}/%releases\/latest\/download/releases/download/v$VERSION}
+$SPARKLE/generate_appcast $SIGNER --download-url-prefix "$BASE/" --maximum-deltas 0 -o $OUT/updates/appcast.xml $OUT/updates
 grep -q "<sparkle:version>$BUILD</sparkle:version>" $OUT/updates/appcast.xml || die "appcast.xml に、ビルド $BUILD が載っていません"
 
 if [[ -z $DRY ]]; then
@@ -73,4 +75,5 @@ if [[ -z $DRY ]]; then
   spctl -a -vv $APP
 fi
 rm -rf $OUT/dmg $OUT/MenuBarTuck.zip
-print "できました: $OUT/updates の中身（${DMG:t} と appcast.xml）を、${FEED%/*}/ に置くと配られます"
+print "できました: $DMG と $OUT/updates/appcast.xml"
+[[ -n $DRY ]] || print "配るには: gh release create v$VERSION $DMG $OUT/updates/appcast.xml --verify-tag --generate-notes"
